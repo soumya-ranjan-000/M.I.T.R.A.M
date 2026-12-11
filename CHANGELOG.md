@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+
+- **Long tasks read as their latest message:** everything the agent did and said before its newest message is folded into one line, such as "Read 11 files, ran 6 commands, 19 MCP calls · 4 messages". While it works you see that line, its latest message and what is running; when it is done, its answer. Click the line to see it all. Approval prompts always stay in view. `mitram.collapseToolCalls` turns folding off.
+- **Agentic mode:** the **Agentic** button next to **Plan** lets MCP tools run without asking, except calls that look destructive: a tool whose name says it deletes, removes, merges, pushes, publishes, deploys, sends or uploads; one that runs code it is given (such as `browser_evaluate`); a query that changes data; or a click on something described as deleting, paying or placing an order. Such a call still asks, and its card says why. Ordinary browser actions (navigate, click, type) run straight away, although Playwright itself marks them destructive. The judgement comes from names and arguments, so it is a safeguard, not a guarantee. Setting: `mitram.agenticMode`.
+- **Auto-approve:** the **Auto** button (shown in the warning colour while on) runs every tool call without asking: edits, commands, background processes and MCP tools. Commands blocked by the safety policy or `mitram.blockedCommandPatterns`, and tools in `mitram.blockedMcpTools`, stay blocked. Turning it on also approves prompts already waiting. Setting: `mitram.autoApproveAll`.
+- Both settings are read from user settings only, so a repository cannot turn them on. In a narrow side bar the **Plan**, **Agentic** and **Auto** buttons show only their icons.
+
 ## 0.8.0
 
 - **Long commands no longer hold up the agent:** a command still running after 120 seconds is moved to the background instead of being killed, and so is one that prints that it is a server or watcher (such as `Listening on http://localhost:5173`) — a dev server started without `background` no longer blocks the run for two minutes and then dies. The agent is told the process id and keeps following it; the process shows in the terminals panel like any other. A time the agent sets itself with `timeout_seconds` is still a hard limit.

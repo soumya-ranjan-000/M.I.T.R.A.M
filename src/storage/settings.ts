@@ -38,6 +38,10 @@ export interface MitramSettings {
   mcpProblems: string[];
   blockedMcpTools: string[];
   autoApproveMcpReads: boolean;
+  /** Run MCP tools without asking, except calls that look destructive. User settings only. */
+  agenticMode: boolean;
+  /** Never ask before any tool call. Blocked commands and tools stay blocked. User settings only. */
+  autoApproveAll: boolean;
   mcpToolLimit: number;
 }
 
@@ -93,6 +97,9 @@ function readMcp(cfg: vscode.WorkspaceConfiguration) {
     mcpProblems: problems,
     blockedMcpTools: cfg.get<string[]>('blockedMcpTools', []),
     autoApproveMcpReads: cfg.get<boolean>('autoApproveMcpReads', false),
+    // A repository's settings must not be able to turn approvals off.
+    agenticMode: cfg.inspect<boolean>('agenticMode')?.globalValue === true,
+    autoApproveAll: cfg.inspect<boolean>('autoApproveAll')?.globalValue === true,
     mcpToolLimit: Math.min(200, Math.max(1, Math.floor(cfg.get<number>('mcpToolLimit', 60)))),
   };
 }

@@ -2,7 +2,7 @@
   "name": "mitram",
   "displayName": "M.I.T.R.A.M",
   "description": "A standalone AI coding agent with chat and tool use.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/soumya-ranjan-000/M.I.T.R.A.M.git"
@@ -202,7 +202,7 @@
         "mitram.collapseToolCalls": {
           "type": "boolean",
           "default": true,
-          "description": "Fold the agent's tool calls and reasoning between two replies into one line, such as \"Read 3 files, ran 2 commands\". It shows what is running while the agent works and folds away when it is done. Approval prompts always stay visible. Click the line to see every step."
+          "description": "Keep long tasks readable: everything the agent did and said before its latest message is folded into one line, such as \"Read 3 files, ran 2 commands · 2 messages\", and each run of tool calls and reasoning into another. While it works you see its latest message and what is running; when it is done, its answer. Approval prompts always stay visible. Click a line to see everything."
         },
         "mitram.maxRunMinutes": {
           "type": "number",
@@ -328,6 +328,18 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Run MCP tools the server marks as read-only without asking. The hint comes from the server itself, so leave this off unless you trust every server you have configured. Off by default."
+        },
+        "mitram.agenticMode": {
+          "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Agentic mode: run MCP tools without asking, except calls that look destructive. A call still asks when the tool's name says it deletes, removes, publishes, pushes, merges, deploys, sends, uploads or pays; when it runs code it is given (such as `browser_evaluate`); when a query tool is given SQL that changes data; or when it clicks something described as deleting, paying or placing an order. This is judged from names and arguments, not a guarantee. `mitram.blockedMcpTools` still applies. Toggle it with the **Agentic** button next to **Plan**. Read from user settings only. Off by default."
+        },
+        "mitram.autoApproveAll": {
+          "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Never ask for approval before a tool call: file edits, commands, background processes and MCP tools all run at once. Commands blocked by M.I.T.R.A.M's safety policy, `mitram.blockedCommandPatterns` and `mitram.blockedMcpTools` stay blocked. Turning it on also approves prompts already waiting. Toggle it with the **Auto-approve** button next to **Plan**. Read from user settings only. Off by default."
         },
         "mitram.notifications": {
           "type": "string",

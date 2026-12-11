@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DisplayMessage } from '../src/webview/protocol';
-import { commandExit, describeSteps, groupSteps, liveSteps, stepsStatus, type StepMessage } from '../src/webview/steps';
+import { commandExit, describeSteps, describeWork, firstOf, foldTurns, groupSteps, isNotice, liveSteps, stepsOf, stepsStatus, type StepMessage, type WorkItem } from '../src/webview/steps';
 
 type Status = 'pending' | 'running' | 'ok' | 'error' | 'rejected';
 type ToolMessage = Extract<StepMessage, { role: 'tool' }>;
@@ -85,5 +85,48 @@ describe('liveSteps', () => {
   it('falls back to the latest step', () => {
     expect(liveSteps(at([tool('a', 'read_file'), tool('b', 'read_file')])).map((s) => s.index)).toEqual([1]);
     expect(liveSteps([])).toEqual([]);
+  });
+});
+
+describe('foldTurns', () => {
+  const said = (text: string): DisplayMessage => ({ role: 'assistant', text });
+  const notice: DisplayMessage = { role: 'assistant', text: '_Paused after 60 steps. Press Continue to keep going._' };
+  const kinds = (items: ReturnType<typeof foldTurns>) => items.map((i) => (i.kind === 'message' ? i.message.role : i.kind));
+
+  it('folds what came before the agent\'s latest message, and keeps that message and what follows', () => {
+    const messages = [user, said('Exploring first.'), tool('a', 'read_file'), tool('b', 'read_file'), said('Different site.'), tool('c', 'run_command'), tool('d', 'run_command', 'running'), said('Checking flows.'), tool('e', 'mcp__pw__browser_click', 'running')];
+    const items = foldTurns(groupSteps(messages));
+    expect(kinds(items)).toEqual(['user', 'work', 'assistant', 'tool']);
+    const work = items[1] as WorkItem;
+    expect(describeWork(work)).toBe('Read 2 files, ran 2 commands · 2 messages');
+    expect((items[2] as any).message.text).toBe('Checking flows.');
+  });
+
+  it('shows a finished turn as its answer, with any notice after it', () => {
+    const messages = [user, said('Looking.'), tool('a', 'read_file'), tool('b', 'edit_file'), said('Done: fixed it.'), notice];
+    expect(kinds(foldTurns(groupSteps(messages)))).toEqual(['user', 'work', 'assistant', 'assistant']);
+  });
+
+  it('folds each turn on its own, and leaves short turns alone', () => {
+    const messages = [user, said('Hi.'), user, said('Reading.'), tool('a', 'read_file'), tool('b', 'read_file'), said('Answer.')];
+    expect(kinds(foldTurns(groupSteps(messages)))).toEqual(['user', 'assistant', 'user', 'work', 'assistant']);
+  });
+
+  it('keeps the latest step in view before the agent has said anything', () => {
+    const messages = [user, tool('a', 'read_file'), thinking, notice, tool('b', 'read_file', 'running')];
+    const items = foldTurns(groupSteps(messages));
+    expect(kinds(items)).toEqual(['user', 'work', 'tool']);
+  });
+
+  it('finds the first message and every step of a folded line', () => {
+    const messages = [user, said('A.'), tool('a', 'read_file'), tool('b', 'read_file'), said('B.')];
+    const work = foldTurns(groupSteps(messages))[1] as WorkItem;
+    expect(firstOf(work).index).toBe(1);
+    expect(stepsOf(work).map((s) => (s as ToolMessage).id)).toEqual(['a', 'b']);
+  });
+
+  it('tells a host notice from something the agent said', () => {
+    expect(isNotice(notice)).toBe(true);
+    expect(isNotice(said('_emphasis_ in a sentence'))).toBe(false);
   });
 });
