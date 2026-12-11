@@ -43,7 +43,7 @@ import { appWindowArgs, findAppBrowser } from '../voice/appWindow';
 import { McpConfigStore, McpServerEntry } from '../mcp/McpConfigStore';
 import { McpManager } from '../mcp/McpManager';
 import { normalizeDirectory } from '../mcp/paths';
-import { MCP_PRESETS, McpPreset, buildEntry } from '../mcp/presets';
+import { MCP_PRESETS, McpPreset, PresetField, buildEntry, hasDesktopDisplay } from '../mcp/presets';
 import { McpTrustStore } from '../storage/mcpTrust';
 import { createRegistry } from '../tools';
 import { createDelegateTaskTool } from '../tools/delegateTask';
@@ -326,6 +326,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async addFromPreset(preset: McpPreset): Promise<string | undefined> {
     const answers: Record<string, string> = {};
     for (const field of preset.fields ?? []) {
+      if (field.kind === 'choice') {
+        const choice = await this.askPresetChoice(preset, field);
+        if (choice === undefined) return undefined;
+        answers[field.id] = choice;
+        continue;
+      }
       const folder = field.kind === 'directory';
       const pathEnv = { platform: process.platform, home: os.homedir(), env: process.env, base: workspaceRoot() };
       const value = await vscode.window.showInputBox({
@@ -354,6 +360,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     await this.mcpConfig!.add(id, buildEntry(preset, answers));
     return id;
+  }
+
+  /**
+   * Offers a `choice` field's options. An option that needs a desktop display is confirmed first on
+   * a machine without one, because the server would otherwise be written now and fail later, in the
+   * middle of a conversation, where the reason is far less obvious.
+   */
+  private async askPresetChoice(preset: McpPreset, field: PresetField): Promise<string | undefined> {
+    const picked = await vscode.window.showQuickPick(
+      (field.choices ?? []).map((choice) => ({ label: choice.label, detail: choice.detail, choice })),
+      { title: `Add ${preset.label}`, placeHolder: field.label, ignoreFocusOut: true },
+    );
+    if (!picked) return undefined;
+
+    if (picked.choice.requiresDisplay && !hasDesktopDisplay(process.platform, process.env)) {
+      const anyway = 'Add anyway';
+      const answer = await vscode.window.showWarningMessage(
+        `This machine has no desktop display, so "${picked.choice.label}" cannot open one. The server will report an error instead of falling back to a hidden browser.`,
+        { modal: true },
+        anyway,
+      );
+      if (answer !== anyway) return undefined;
+    }
+    return picked.choice.value;
   }
 
   /** The "Custom…" path: a command line or a URL, typed by the user. */

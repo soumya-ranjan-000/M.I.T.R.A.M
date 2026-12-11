@@ -27,4 +27,6 @@ dist/mcp-smoke-playwright.js
 azure-pipelines.yml
 coverage/**
 test-results/**
+# Page snapshots the Playwright MCP server writes when it runs from the workspace root.
+.playwright-mcp/**
 media/screenshots/**

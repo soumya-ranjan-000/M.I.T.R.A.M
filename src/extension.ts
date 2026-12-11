@@ -54,6 +54,9 @@ export function activate(context: vscode.ExtensionContext): void {
         ? async (url) => (await vscode.env.asExternalUri(vscode.Uri.parse(url))).toString(true)
         : undefined,
     },
+    // Shared by every window, which each claim their own numbered profile in it, so two windows can
+    // drive a browser at once. Global rather than per project, so sign-ins carry across projects.
+    browserProfilesDir: path.join(context.globalStorageUri.fsPath, 'browser-profiles'),
     confirmTrust: (servers) => confirmMcpTrust(servers, mcpTrust, logger),
     log: (message) => logger.info(message),
     onChange: () => chat?.refreshMcpPanel(),

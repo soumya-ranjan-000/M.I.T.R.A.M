@@ -7,3 +7,4 @@ test/evals/results/
 test/retrieval/results/
 coverage/
 test-results/
+.playwright-mcp/

@@ -14,8 +14,8 @@ function check(label: string, ok: boolean, detail = ''): void {
 }
 
 async function main(): Promise<void> {
-  // Exactly what the "Add server" wizard writes when the user picks Playwright.
-  const entry = buildEntry(findPreset('playwright')!, {});
+  // Exactly what the "Add server" wizard writes when the user picks Playwright and a visible window.
+  const entry = buildEntry(findPreset('playwright')!, { headless: 'false' });
   console.log(`settings entry: ${JSON.stringify(entry)}`);
 
   const { servers, problems } = parseServers({ playwright: entry }, {});
@@ -57,6 +57,26 @@ async function main(): Promise<void> {
   }
 
   console.log(`\n    first 8 tools: ${tools.slice(0, 8).map((t) => t.name).join(', ')}`);
+
+  // The check that matters for a desktop agent: the browser must be one the user can see and type
+  // into. Two things have to hold at once — the preset must ask for a headed browser, and the child
+  // environment must carry the desktop session, including XAUTHORITY, without which Chromium
+  // cannot reach an XWayland display even when DISPLAY is set.
+  const navigate2 = tools.find((t) => t.name === 'mcp__playwright__browser_navigate');
+  const evaluate = tools.find((t) => t.name === 'mcp__playwright__browser_evaluate');
+  if (!navigate2 || !evaluate) {
+    check('offers navigate and evaluate, to check the browser mode', false);
+  } else {
+    const ctx = { root: process.cwd(), signal: new AbortController().signal } as never;
+    try {
+      await navigate2.run({ url: 'about:blank' }, ctx);
+      const ua = await evaluate.run({ function: '() => navigator.userAgent' }, ctx);
+      const headless = /headless/i.test(ua);
+      check('launches a browser the user can see, not headless', !headless, ua.replace(/\s+/g, ' ').slice(0, 140));
+    } catch (error) {
+      check('drives the browser', false, error instanceof Error ? error.message : String(error));
+    }
+  }
 
   // The tool cap keeps prompt cost bounded; Playwright alone offers a few dozen.
   const capped = new McpManager({

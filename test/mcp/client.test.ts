@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
-import { McpClient, MISSING_KEY } from '../../src/mcp/McpClient';
+import { McpClient, MISSING_KEY, stdioEnvironment } from '../../src/mcp/McpClient';
 import { parseServers, type McpServerConfig } from '../../src/mcp/config';
 
 const config = (raw: Record<string, unknown>, id = 'test'): McpServerConfig => {
@@ -214,5 +214,57 @@ describe('McpClient logging', () => {
   it('describes a server without revealing secrets', () => {
     const client = new McpClient(config({ command: 'npx', args: ['-y', 'pkg'] }), {});
     expect(client.describe()).toBe('test (stdio) npx -y pkg');
+  });
+});
+
+describe('stdioEnvironment', () => {
+  const defaults = { HOME: '/home/u', PATH: '/usr/bin' };
+  const base = { defaults, parent: {}, config: {}, auth: {} };
+
+  it('passes the desktop session through, so a GUI server can open a window', () => {
+    const env = stdioEnvironment({
+      ...base,
+      parent: { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0', XDG_RUNTIME_DIR: '/run/user/1000' },
+    });
+
+    expect(env.DISPLAY).toBe(':0');
+    expect(env.WAYLAND_DISPLAY).toBe('wayland-0');
+    expect(env.XDG_RUNTIME_DIR).toBe('/run/user/1000');
+  });
+
+  it('omits display variables the parent does not have, rather than blanking them', () => {
+    const env = stdioEnvironment({ ...base, parent: { DISPLAY: ':0' } });
+
+    expect(env.DISPLAY).toBe(':0');
+    expect('WAYLAND_DISPLAY' in env).toBe(false);
+    expect('XAUTHORITY' in env).toBe(false);
+  });
+
+  it('passes nothing else from the parent, which may hold unrelated credentials', () => {
+    const env = stdioEnvironment({
+      ...base,
+      parent: { DISPLAY: ':0', AWS_SECRET_ACCESS_KEY: 'secret', OPENAI_API_KEY: 'secret', SSH_AUTH_SOCK: '/tmp/ssh' },
+    });
+
+    // The whole key set, so widening the passthrough has to be a deliberate edit to this test.
+    expect(Object.keys(env).sort()).toEqual(['DISPLAY', 'HOME', 'PATH']);
+  });
+
+  it('never reaches the session bus, which would expose the keyring', () => {
+    const env = stdioEnvironment({ ...base, parent: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' } });
+
+    expect('DBUS_SESSION_BUS_ADDRESS' in env).toBe(false);
+  });
+
+  it('lets the user override a display variable from their own settings', () => {
+    const env = stdioEnvironment({ ...base, parent: { DISPLAY: ':0' }, config: { DISPLAY: ':1' } });
+
+    expect(env.DISPLAY).toBe(':1');
+  });
+
+  it('keeps the API key winning over everything', () => {
+    const env = stdioEnvironment({ ...base, config: { TOKEN: 'from-settings' }, auth: { TOKEN: 'from-secrets' } });
+
+    expect(env.TOKEN).toBe('from-secrets');
   });
 });

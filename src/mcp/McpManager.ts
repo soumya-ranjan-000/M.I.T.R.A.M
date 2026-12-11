@@ -36,6 +36,8 @@ export interface McpManagerDeps {
   confirmTrust?: (servers: McpServerConfig[]) => Promise<boolean>;
   /** Storage and browser access for servers that use OAuth sign-in. */
   oauth?: OAuthHost;
+  /** Where Playwright servers get a browser profile per window. See `McpClientDeps.browserProfilesDir`. */
+  browserProfilesDir?: string;
   log?: (message: string) => void;
   /** Called when a server's status changes, so the UI can refresh. */
   onChange?: () => void;
@@ -69,7 +71,12 @@ export class McpManager {
   }
 
   private build(config: McpServerConfig): McpClient {
-    const clientDeps: McpClientDeps = { getApiKey: this.deps.getApiKey, log: this.deps.log, oauth: this.deps.oauth };
+    const clientDeps: McpClientDeps = {
+      getApiKey: this.deps.getApiKey,
+      log: this.deps.log,
+      oauth: this.deps.oauth,
+      browserProfilesDir: this.deps.browserProfilesDir,
+    };
     return this.deps.createClient?.(config, clientDeps) ?? new McpClient(config, clientDeps);
   }
 
