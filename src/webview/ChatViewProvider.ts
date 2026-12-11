@@ -22,7 +22,7 @@ import { OpenAIProvider, openAIEndpointProblem, usesOpenAI } from '@mitram/core/
 import { ChatMessage, ModelProvider, describeError } from '@mitram/core/providers/ModelProvider';
 import { CommandRuleStore } from '@mitram/core/storage/commandRules';
 import { SecretStore } from '@mitram/core/storage/secrets';
-import { Session, SessionStore, newSession, titleFrom } from '@mitram/core/storage/sessions';
+import { Session, SessionStore, titleFrom } from '@mitram/core/storage/sessions';
 import { readSettings } from '@mitram/core/storage/settings';
 import type { ActiveEditorContext, ConfigPort } from '@mitram/core/ports';
 import { Checkpoint, withCheckpoint } from '@mitram/core/safety/checkpoints';
@@ -54,7 +54,7 @@ import { Tool, ToolRegistry } from '@mitram/core/tools/Tool';
 import { createDiagnosticsReader, createVscodeFilePort } from '../tools/vscodeHost';
 import { ProcessManager } from '@mitram/core/tools/processes';
 import { describeActivity } from '@mitram/core/protocol/activity';
-import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent, settleInterrupted } from '@mitram/core/protocol/displayReducer';
+import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent } from '@mitram/core/protocol/displayReducer';
 import { ChangeLog } from '@mitram/core/protocol/changeLog';
 import { ProposalContentProvider } from './ProposalContentProvider';
 import {
@@ -72,88 +72,9 @@ import {
   WebviewToHost,
   isWebviewToHost,
 } from '@mitram/core/protocol';
-
-interface Run {
-  text: string;
-  includeActive: boolean;
-  mentions: string[];
-  plan: boolean;
-  images: ImageAttachment[];
-  files: FileAttachment[];
-  /** A resumed run: keep the earlier revert point so the whole task can be undone together. */
-  continueTask?: boolean;
-  /** Already in the transcript: sent while an earlier run worked, which did not get to read it. */
-  shown?: boolean;
-}
-
-/** One run that answers several messages, as if they had been sent together. */
-function mergeRuns(runs: Run[]): Run {
-  return {
-    text: runs.map((r) => r.text).filter(Boolean).join('\n\n'),
-    includeActive: runs.some((r) => r.includeActive),
-    mentions: [...new Set(runs.flatMap((r) => r.mentions))],
-    plan: runs[0].plan,
-    images: runs.flatMap((r) => r.images),
-    files: runs.flatMap((r) => r.files),
-    continueTask: runs[0].continueTask,
-    shown: true,
-  };
-}
-
-/**
- * One chat's runs: everything that has to outlive switching to another chat, so the agent keeps
- * working there. Each chat's runs go one at a time; different chats run side by side.
- */
-interface ChatRun {
-  session: Session;
-  /** The run in progress, if any. */
-  abort?: AbortController;
-  /** Settles when the chat's latest run has finished. Runs share the history, so they go one at a time. */
-  running: Promise<void>;
-  /** Runs waiting for the one before them to stop. */
-  queuedRuns: number;
-  /** Messages sent while a run was working, for it to read before its next step. */
-  steering: { run: Run; content: ChatMessage['content'] }[];
-  /** Aborted when a message is added to `steering`, so a long tool call gives way; renewed when they are read. */
-  steerSignal: AbortController;
-  lastRun?: Run;
-  pendingApprovals: Map<string, (d: ApprovalDecision) => void>;
-  pendingTools: Map<string, ApprovalRequest>;
-  /** Tools the user allowed for the rest of this chat. */
-  alwaysAllowed: Set<string>;
-  startedAt: number;
-  plan: boolean;
-  /** Waiting for another chat's run to finish (`mitram.maxConcurrentRuns`). */
-  queuedForSlot: boolean;
-  /** Files the run in progress wrote, so another chat's edit to one of them comes with a warning. */
-  touched: Set<string>;
-  usage?: Extract<HostToWebview, { type: 'usage' }>;
-  /** How the last run ended, shown again when the chat is opened. Cleared when the next run starts. */
-  ended?: { kind: 'done' } | { kind: 'paused'; reason: PauseReason; steps: number } | { kind: 'error'; message: string; needsSetup: boolean };
-  /** It ended while another chat was on screen and has not been opened since. */
-  unread: boolean;
-  /** The chat was deleted: its run must not save it back. */
-  deleted: boolean;
-}
-
-function newChatRun(session: Session): ChatRun {
-  return {
-    session,
-    running: Promise.resolve(),
-    queuedRuns: 0,
-    steering: [],
-    steerSignal: new AbortController(),
-    pendingApprovals: new Map(),
-    pendingTools: new Map(),
-    alwaysAllowed: new Set(),
-    startedAt: 0,
-    plan: false,
-    queuedForSlot: false,
-    touched: new Set(),
-    unread: false,
-    deleted: false,
-  };
-}
+import { ChatRun, Run, mergeRuns } from '@mitram/core/session/runState';
+import { DELTA_FLUSH_MS, DeltaBatcher } from '@mitram/core/session/deltaBatcher';
+import { ChatSessions } from '@mitram/core/session/ChatSessions';
 
 const SLOT_NOTE = 'Waiting for another chat to finish…';
 /** How often the list of chats working out of sight is refreshed while they work. */
@@ -164,8 +85,6 @@ const MODEL_KEY = 'mitram.model';
 const SUBAGENT_MAX_STEPS = 40;
 /** Marks a diff URI whose text comes from the change log rather than from a stored proposal. */
 const CHANGE_QUERY = 'change:';
-/** How long streamed text is gathered before it is sent to the webview. Short enough to read as live. */
-const DELTA_FLUSH_MS = 40;
 /** How often the terminals panel gets a watched process's new output. */
 const PROCESS_FLUSH_MS = 200;
 /** How long the changed-files panel waits after an edit before reading the files again. */
@@ -176,9 +95,6 @@ const PAGE_LOAD_MS = 6000;
 const STOP_WAIT_MS = 5000;
 const OTHER_MODEL = 'Enter another model or deployment name…';
 
-/** How often a working chat is saved, so a crash or reload loses at most this much of the transcript. */
-const PROGRESS_SAVE_MS = 5000;
-
 const FILE_EXCLUDE = '**/{node_modules,.git,dist,out,build,.vscode-test}/**';
 const FILE_CACHE_MS = 10_000;
 
@@ -186,9 +102,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   static readonly viewType = 'mitram.chatView';
 
   private view?: vscode.WebviewView;
-  private session: Session = newSession();
-  /** Run state of each chat that has run in this window, by session id. */
-  private readonly runs = new Map<string, ChatRun>();
+  /**
+   * Which chat is open, which exist, and which are working.
+   *
+   * Assigned in the constructor, not here: with `target: ES2022` a field initializer runs before
+   * the constructor's parameter properties are assigned, so `this.store` would be undefined.
+   */
+  private readonly sessions: ChatSessions;
   /** Runs working at once across chats; more wait their turn. */
   private readonly runSlots = new Slots(() => readSettings(this.config).maxConcurrentRuns);
   private tasksTimer?: NodeJS.Timeout;
@@ -205,17 +125,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private lastEditor?: vscode.TextEditor;
   private fileCache?: { at: number; files: string[] };
   private readonly retriever = new Retriever((message) => this.logger.info(message));
-  private loaded?: Promise<void>;
-  /** The user opened a chat before the saved ones loaded: loading must not switch back. */
-  private navigated = false;
-  /** Pending saves of working chats, by session id. */
-  private readonly progressSaves = new Map<string, NodeJS.Timeout>();
   private readonly checkpoints = new Map<string, Checkpoint>();
   /** What each finished edit changed, for the diff a card opens. Lost when the window reloads. */
   private readonly changes = new ChangeLog();
   private voice?: VoiceSession;
-  private pendingDelta?: { session: Session; type: 'streamDelta' | 'thinkingDelta'; text: string; at?: number };
-  private deltaTimer?: NodeJS.Timeout;
+  /** Joins streamed text so a fast run costs one message per {@link DELTA_FLUSH_MS}, not one per word. */
+  private readonly deltas = new DeltaBatcher({
+    send: (event) => this.send(event),
+    isOnScreen: (session) => session === this.session,
+  });
   private readonly notifier = new Notifier({
     mode: () => readSettings(this.config).notifications,
     viewVisible: () => !!this.view?.visible,
@@ -247,6 +165,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly mcpConfig?: McpConfigStore,
     private readonly trust?: McpTrustStore,
   ) {
+    this.sessions = new ChatSessions({
+      store: this.store,
+      chatChanges: this.chatChanges,
+      stopProcesses: (id) => void this.processes.stopOwner(id),
+      log: (message) => this.logger.info(message),
+      logError: (message) => this.logger.error(message),
+      onShow: () => this.showSession(),
+      onSessions: () => this.postSessions(),
+      onTasks: () => this.postTasks(),
+      resolvePending: (chat, decision) => this.resolvePending(chat, decision),
+    });
     this.lastEditor = pickEditor(vscode.window.activeTextEditor);
     this.processes.onEvent((event) => {
       if (event.type === 'output') {
@@ -572,33 +501,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     void vscode.commands.executeCommand(`${ChatViewProvider.viewType}.focus`);
   }
 
-  /** Opens an empty chat. A run in the chat being left keeps going. */
-  async newChat(): Promise<void> {
-    this.navigated = true;
-    this.session = newSession();
-    // The screen first: the save waits behind any other chat's save, and may fail, and neither
-    // may keep the new chat from opening.
-    this.showSession();
-    await this.persistActive(null);
+  /** The chat on screen. */
+  private get session(): Session {
+    return this.sessions.session;
   }
 
-  /** Remembers which chat to open next time. Failing to is not worth interrupting the user for. */
-  private async persistActive(id: string | null): Promise<void> {
-    try {
-      await this.store.setActive(id);
-    } catch (error) {
-      this.logger.error(`could not save the active chat: ${describeError(error)}`);
-    }
+  /** Run state of each chat that has run in this window, by session id. */
+  private get runs(): Map<string, ChatRun> {
+    return this.sessions.runs;
+  }
+
+  /** Opens an empty chat. A run in the chat being left keeps going. */
+  async newChat(): Promise<void> {
+    await this.sessions.newChat();
   }
 
   /** The run state of a chat, created the first time it is needed. */
   private chatRun(session: Session): ChatRun {
-    let chat = this.runs.get(session.id);
-    if (!chat) {
-      chat = newChatRun(session);
-      this.runs.set(session.id, chat);
-    }
-    return chat;
+    return this.sessions.chatRun(session);
   }
 
   /** Posts to the webview only while this chat is the one on screen. */
@@ -619,7 +539,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** Sends a transcript event to the webview and records it in the saved session. */
   private emit(session: Session, event: HostToWebview): void {
     if (event.type === 'streamDelta' || event.type === 'thinkingDelta') {
-      this.queueDelta(session, event);
+      this.deltas.queue(session, event);
       return;
     }
     this.flushDeltas();
@@ -629,34 +549,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     else this.postTasks();
   }
 
-  /**
-   * Streamed text arrives a few words at a time, often dozens of times a second. Each piece used
-   * to cost a message to the webview, a re-render and a copy of the transcript, so pieces of the
-   * same kind are joined and sent every {@link DELTA_FLUSH_MS} instead.
-   */
-  private queueDelta(session: Session, event: Extract<HostToWebview, { type: 'streamDelta' | 'thinkingDelta' }>): void {
-    const pending = this.pendingDelta;
-    if (pending && (pending.session !== session || pending.type !== event.type)) this.flushDeltas();
-    const at = event.type === 'thinkingDelta' ? event.at : undefined;
-    if (this.pendingDelta) {
-      this.pendingDelta.text += event.text;
-      this.pendingDelta.at = at ?? this.pendingDelta.at;
-    } else {
-      this.pendingDelta = { session, type: event.type, text: event.text, at };
-    }
-    this.deltaTimer ??= setTimeout(() => this.flushDeltas(), DELTA_FLUSH_MS);
-  }
-
   private flushDeltas(): void {
-    if (this.deltaTimer) clearTimeout(this.deltaTimer);
-    this.deltaTimer = undefined;
-    const pending = this.pendingDelta;
-    if (!pending) return;
-    this.pendingDelta = undefined;
-    const event: HostToWebview =
-      pending.type === 'thinkingDelta' ? { type: 'thinkingDelta', text: pending.text, at: pending.at } : { type: 'streamDelta', text: pending.text };
-    pending.session.display = applyHostEvent(pending.session.display, event);
-    if (pending.session === this.session) this.send(event);
+    this.deltas.flush();
   }
 
   private resolvePending(chat: ChatRun, decision: ApprovalDecision): void {
@@ -835,15 +729,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async init(): Promise<void> {
-    this.loaded ??= this.store.load().then(() => {
-      this.recoverInterrupted();
-      const active = this.store.activeId ? this.store.get(this.store.activeId) : undefined;
-      // Unless the user already opened another chat (or a new one) while this loaded.
-      if (active && !this.navigated) this.session = active;
-      // Earlier content kept for chats that have since been deleted or dropped from the list.
-      void this.chatChanges.prune(this.store.list().map((s) => s.id));
-    });
-    await this.loaded;
+    await this.sessions.load();
     // Build the code index while the user types, so the first message doesn't wait for it.
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (root && readSettings(this.config).retrieveContext) void this.retriever.warm(root);
@@ -852,23 +738,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.postContextInfo();
     this.postModel();
     this.postDisplaySettings();
-  }
-
-  /**
-   * Chats whose run was cut off by the window closing or reloading: their cards stop spinning, and
-   * they offer Continue. The history needs no repair here; the next run repairs unanswered calls.
-   */
-  private recoverInterrupted(): void {
-    for (const session of this.store.list()) {
-      if (!session.running) continue;
-      session.running = false;
-      session.display = settleInterrupted(session.display);
-      const chat = this.chatRun(session);
-      chat.ended = { kind: 'paused', reason: 'interrupted', steps: 0 };
-      chat.unread = true;
-      this.logger.info(`chat ${session.id}: its last run was interrupted by a reload`);
-      void this.store.save(session, false).catch(() => undefined);
-    }
   }
 
   private postDisplaySettings(): void {
@@ -883,13 +752,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /** Shows another chat. A run in the chat being left keeps going. */
   private async switchSession(id: string): Promise<void> {
-    const target = this.store.get(id);
-    if (!target) return;
-    this.navigated = true;
-    // A chat working in the background holds the live copy; the stored one can be older.
-    this.session = this.runs.get(id)?.session ?? target;
-    this.showSession();
-    await this.persistActive(id);
+    await this.sessions.switchTo(id);
   }
 
   /** Sends everything the webview shows for the chat on screen, after a switch or when the view is rebuilt. */
@@ -951,31 +814,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async deleteSession(id: string): Promise<void> {
-    const chat = this.runs.get(id);
-    if (chat) {
-      chat.deleted = true;
-      chat.abort?.abort();
-      this.resolvePending(chat, 'reject');
-      this.runs.delete(id);
-    }
-    // Its dev servers and watchers go with it.
-    void this.processes.stopOwner(id);
-    await this.store.delete(id);
-    void this.chatChanges.remove(id);
-    if (this.session.id === id) {
-      await this.newChat();
-    } else {
-      this.postSessions();
-      this.postTasks();
-    }
+    await this.sessions.delete(id);
   }
 
   private postSessions(): void {
-    this.post({
-      type: 'sessions',
-      list: this.store.list().map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
-      activeId: this.store.get(this.session.id) ? this.session.id : null,
-    });
+    this.post({ type: 'sessions', ...this.sessions.listView() });
   }
 
   private postBoard(): void {
@@ -1234,7 +1077,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const environment = [envInfo ? formatEnvironment(envInfo) : '', retrieved.block].filter(Boolean).join('\n');
     session.history.push({ role: 'user', content: buildUserContent(run.text, parts, environment, run.images, run.files) });
     session.running = true;
-    this.saveProgress(chat);
+    this.sessions.saveProgress(chat);
     const pruned = pruneAttachments(session.history);
     if (!isRetry && !run.shown) this.recordUserMessage(session, run);
     // Saved now, not when the run ends, so the chat is in the history list while it works and can be
@@ -1384,7 +1227,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               pausedSteps = event.steps;
             }
             this.onAgentEvent(session, event);
-            if (event.type === 'tool_update' && event.status !== 'running' && event.status !== 'pending') this.saveProgress(chat);
+            if (event.type === 'tool_update' && event.status !== 'running' && event.status !== 'pending') this.sessions.saveProgress(chat);
           },
           onFileChange: (change) => this.logChange(session, change),
           isAutoApproved: autoApprove,
@@ -1431,8 +1274,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
     } finally {
       this.flushDeltas();
-      clearTimeout(this.progressSaves.get(session.id));
-      this.progressSaves.delete(session.id);
+      // The run is about to be saved for good, so a pending progress save is redundant.
+      this.sessions.cancelProgressSave(session.id);
       // Pick up the files this run changed, so the next message's search sees them.
       if (root && settings.retrieveContext) void this.retriever.warm(root);
       if (chat.abort === abort) {
@@ -1456,23 +1299,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.postChatChanges();
       this.postTasks();
     }
-  }
-
-  /**
-   * Saves a working chat soon, at most every {@link PROGRESS_SAVE_MS}, so closing or reloading the
-   * window mid-run keeps what it has done so far (and the chat can be continued after).
-   */
-  private saveProgress(chat: ChatRun): void {
-    const { session } = chat;
-    if (this.progressSaves.has(session.id)) return;
-    this.progressSaves.set(
-      session.id,
-      setTimeout(() => {
-        this.progressSaves.delete(session.id);
-        if (chat.deleted || !chat.abort) return;
-        this.store.save(session, session === this.session).catch((error) => this.logger.error(`could not save progress: ${describeError(error)}`));
-      }, PROGRESS_SAVE_MS),
-    );
   }
 
   /** Records a failed run, so the error shows again when the chat is opened, and shows it if it is open now. */

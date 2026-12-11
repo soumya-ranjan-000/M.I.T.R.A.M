@@ -1,12 +1,13 @@
 # One core, many hosts — desktop app plan
 
-> **Status: Phases 10A and 10B are built; 10C onwards is still a plan.** Phase 10 in `PLAN.md`
-> tracks the steps. What exists today: `packages/core` (69 files, host-independent) and
+> **Status: Phases 10A and 10B are built; 10C is under way (10.12 and 10.13 done).** Phase 10 in
+> `PLAN.md` tracks the steps. What exists today: `packages/core` (72 files, host-independent) and
 > `packages/ui` (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a
 > `@mitram/core/*` alias; the eight ports in `packages/core/ports/`, their VS Code
-> implementations in `src/ports/vscodePorts.ts`, and in-memory fakes in `test/fakes/ports.ts`.
-> `src/` is down from 12 files importing `vscode` to 5. Three deviations from the design below,
-> all deliberate:
+> implementations in `src/ports/vscodePorts.ts`, and in-memory fakes in `test/fakes/ports.ts`;
+> and `core/session/` holding the run-state model, the delta batcher and `ChatSessions`.
+> `src/` is down from 12 files importing `vscode` to 5, and `ChatViewProvider.ts` from 2,238
+> lines to 2,109. Three deviations from the design below, all deliberate:
 >
 > - **The extension stays at the repo root for now.** `packages/vscode/` is deferred: moving the
 >   manifest, `media/` and `dist/` is the part that can break `vsce` packaging, and it buys
@@ -319,8 +320,8 @@ compiling after each.
 
 Moves to core:
 
-- [ ] **10.12** Run-state model (`Run`, `ChatRun`, `mergeRuns`, `newChatRun`, lines 75–155) and stream-delta batching (621–649). Zero vscode today.
-- [ ] **10.13** Session lifecycle: init, recover-interrupted, new/switch/delete, active id, autosave (564–591, 826–895, 942–968, 1443–1458).
+- [x] **10.12** Run-state model → `core/session/runState.ts` (`Run`, `mergeRuns`, `ChatRun`, `newChatRun`) and stream-delta batching → `core/session/deltaBatcher.ts`. The batcher takes its flush delay as a dependency, so tests check what is joined and what is sent without waiting on real time.
+- [x] **10.13** Session lifecycle → `core/session/ChatSessions.ts`: load-once with the "user already navigated" guard, recover-interrupted, new/switch/delete, the chat list, and the throttled progress save. The host keeps `session` and `runs` as getters onto it, so none of the 47 existing call sites had to change.
 - [ ] **10.14** Run queueing and steering (`startRun`, `canSteer`, `steer`, `takeSteering`, `takeLeftover`, `Slots`, 1053–1133). **Write tests before moving this** — it is the subtlest concurrency logic in the project and has none today.
 - [ ] **10.15** The agent run itself (1146–1441): provider choice, key fetch, registry + MCP assembly, retrieval, system prompt, checkpoint, subagent runner, error and pause handling.
 - [ ] **10.16** Approvals (1547–1616), command-rule storage, checkpoints/undo (2063–2099), whole-chat changes and revert (1818–1930), background-process panel state (1932–1983), task list (915–940), model selection state (999–1041), attachment assembly (1619–1667), `@`-mention search (2124–2141, `workspace.findFiles` → the existing `walkFiles` in `tools/walk.ts`).
