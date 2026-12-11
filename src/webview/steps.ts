@@ -110,3 +110,77 @@ export function liveSteps<T extends Indexed<StepMessage>>(steps: T[]): T[] {
   if (last?.message.role === 'thinking' && !live.includes(last)) live.push(last);
   return live.length ? live : last ? [last] : [];
 }
+
+/** Earlier work in a turn, folded to one line: the steps and messages before the agent's latest message. */
+export type WorkItem = { kind: 'work'; items: TranscriptItem[] };
+export type FoldedItem = TranscriptItem | WorkItem;
+
+/** A line the host adds (paused, trimmed context…), as opposed to something the agent said. */
+export function isNotice(m: DisplayMessage): boolean {
+  return m.role === 'assistant' && /^_[\s\S]*_$/.test(m.text.trim());
+}
+
+/** What the agent said: an assistant message that is not a notice. */
+function isReply(item: TranscriptItem): boolean {
+  return item.kind === 'message' && item.message.role === 'assistant' && !isNotice(item.message);
+}
+
+/** The first message an item shows, for headers and keys. */
+export function firstOf(item: FoldedItem): Indexed {
+  if (item.kind === 'work') return firstOf(item.items[0]);
+  return item.kind === 'steps' ? item.steps[0] : item;
+}
+
+/** Every step an item holds, however it is grouped. */
+export function stepsOf(item: FoldedItem): StepMessage[] {
+  if (item.kind === 'work') return item.items.flatMap(stepsOf);
+  if (item.kind === 'steps') return item.steps.map((s) => s.message);
+  return isStep(item.message) ? [item.message] : [];
+}
+
+/**
+ * Folds each turn (what follows one of the user's messages) so it reads as its latest message:
+ * everything before the agent's newest message (its earlier messages, tool calls and reasoning)
+ * becomes one line that opens on click. While the agent works, that leaves its newest message
+ * and what it is doing now; when it is done, its answer and any notice after it. A turn with
+ * nothing to fold, or only one thing, is left as it is.
+ */
+export function foldTurns(items: TranscriptItem[]): FoldedItem[] {
+  const out: FoldedItem[] = [];
+  let turn: TranscriptItem[] = [];
+  const flush = () => {
+    if (turn.length === 0) return;
+    let tail = -1;
+    for (let i = turn.length - 1; i >= 0; i--) {
+      if (isReply(turn[i])) {
+        tail = i;
+        break;
+      }
+    }
+    // No message from the agent yet: keep only the latest item in view.
+    if (tail < 0) tail = turn.length - 1;
+    const head = turn.slice(0, tail);
+    if (head.length >= 2) out.push({ kind: 'work', items: head }, ...turn.slice(tail));
+    else out.push(...turn);
+    turn = [];
+  };
+  for (const item of items) {
+    if (item.kind === 'message' && item.message.role === 'user') {
+      flush();
+      out.push(item);
+    } else {
+      turn.push(item);
+    }
+  }
+  flush();
+  return out;
+}
+
+/** The folded line's text: what was done, and how many messages it holds. "Read 3 files, ran 2 commands · 2 messages". */
+export function describeWork(work: WorkItem): string {
+  const steps = stepsOf(work);
+  const said = work.items.filter(isReply).length;
+  const parts = [steps.some((s) => s.role === 'tool') ? describeSteps(steps) : ''];
+  if (said) parts.push(plural(said, 'message'));
+  return parts.filter(Boolean).join(' · ') || 'Earlier work';
+}

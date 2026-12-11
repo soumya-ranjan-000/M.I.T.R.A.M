@@ -16,7 +16,7 @@ import {
   type SessionSummary,
   type TaskView,
 } from '../../src/webview/protocol';
-import { groupSteps, type Indexed } from '../../src/webview/steps';
+import { firstOf, foldTurns, groupSteps, type Indexed, type TranscriptItem } from '../../src/webview/steps';
 import { emptyBoard } from '../../src/agent/board';
 import type { SlashCommand } from '../../src/webview/slashCommands';
 import { Avatar, MessageHeader } from './components/Avatar';
@@ -32,6 +32,7 @@ import { PinnedRequest } from './components/PinnedRequest';
 import { ProcessPanel } from './components/ProcessPanel';
 import { RetrievedCard } from './components/RetrievedCard';
 import { StepGroup } from './components/StepGroup';
+import { WorkGroup } from './components/WorkGroup';
 import { TaskList } from './components/TaskList';
 import { SubagentCard } from './components/SubagentCard';
 import { ThinkingBlock } from './components/ThinkingBlock';
@@ -393,7 +394,8 @@ export function App() {
   const agentState: AgentState = !busy ? 'idle' : describeActivity(messages).waitingForUser ? 'waiting' : 'working';
   const visible = messages.filter((m) => !(m.role === 'tool' && m.name === 'update_board'));
   const pinnedMessage = pinned === null ? undefined : visible[pinned];
-  const items = collapseSteps ? groupSteps(visible) : groupSteps(visible, Infinity);
+  // Folded: each turn reads as the agent's latest message, with what came before it on one line.
+  const items = collapseSteps ? foldTurns(groupSteps(visible)) : groupSteps(visible, Infinity);
   const last = messages[messages.length - 1];
 
   function renderMessage({ message: m, index: i }: Indexed) {
@@ -422,6 +424,12 @@ export function App() {
         {m.role === 'retrieved' && <RetrievedCard files={m.files} />}
       </Fragment>
     );
+  }
+
+  /** An item inside a folded line: earlier work, so never the one in progress. */
+  function renderEarlier(item: TranscriptItem) {
+    if (item.kind === 'message') return renderMessage(item);
+    return <StepGroup key={`steps-${item.steps[0].index}`} steps={item.steps} active={false} renderStep={renderMessage} />;
   }
 
   return (
@@ -477,12 +485,15 @@ export function App() {
           {messages.length === 0 && !error && <TaskList tasks={tasks} />}
 
           {items.map((item, n) => {
-            const first = item.kind === 'steps' ? item.steps[0] : item;
+            const first = firstOf(item);
             const header = first.index === 0 || speaker(visible[first.index - 1]) !== speaker(first.message);
+            const key = item.kind === 'work' ? `work-${first.index}` : item.kind === 'steps' ? `steps-${first.index}` : messageKey(first);
             return (
-              <Fragment key={item.kind === 'steps' ? `steps-${first.index}` : messageKey(first)}>
+              <Fragment key={key}>
                 {header && <MessageHeader role={speaker(first.message)} />}
-                {item.kind === 'steps' ? (
+                {item.kind === 'work' ? (
+                  <WorkGroup work={item} renderItem={renderEarlier} />
+                ) : item.kind === 'steps' ? (
                   <StepGroup steps={item.steps} active={busy && n === items.length - 1} renderStep={renderMessage} />
                 ) : (
                   renderMessage(item)
