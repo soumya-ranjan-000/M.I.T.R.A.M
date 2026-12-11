@@ -75,6 +75,7 @@ import {
 import { ChatRun, Run, mergeRuns } from '@mitram/core/session/runState';
 import { DELTA_FLUSH_MS, DeltaBatcher } from '@mitram/core/session/deltaBatcher';
 import { ChatSessions } from '@mitram/core/session/ChatSessions';
+import { RunQueue } from '@mitram/core/session/RunQueue';
 
 const SLOT_NOTE = 'Waiting for another chat to finish…';
 /** How often the list of chats working out of sight is refreshed while they work. */
@@ -91,8 +92,6 @@ const PROCESS_FLUSH_MS = 200;
 const CHANGES_DEBOUNCE_MS = 300;
 /** How long the small voice window gets to load its page before the default browser is used. */
 const PAGE_LOAD_MS = 6000;
-/** How long a new message waits for the run it interrupts to stop. A command can hold its run open. */
-const STOP_WAIT_MS = 5000;
 const OTHER_MODEL = 'Enter another model or deployment name…';
 
 const FILE_EXCLUDE = '**/{node_modules,.git,dist,out,build,.vscode-test}/**';
@@ -109,6 +108,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * the constructor's parameter properties are assigned, so `this.store` would be undefined.
    */
   private readonly sessions: ChatSessions;
+  /** The order runs happen in within a chat, and where a message sent mid-run goes. */
+  private readonly queue: RunQueue;
   /** Runs working at once across chats; more wait their turn. */
   private readonly runSlots = new Slots(() => readSettings(this.config).maxConcurrentRuns);
   private tasksTimer?: NodeJS.Timeout;
@@ -175,6 +176,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       onSessions: () => this.postSessions(),
       onTasks: () => this.postTasks(),
       resolvePending: (chat, decision) => this.resolvePending(chat, decision),
+    });
+    this.queue = new RunQueue({
+      run: (session, run, isRetry) => this.run(session, run, isRetry),
+      chatRun: (session) => this.chatRun(session),
+      resolvePending: (chat, decision) => this.resolvePending(chat, decision),
+      onSteering: (chat) => this.postSteering(chat),
     });
     this.lastEditor = pickEditor(vscode.window.activeTextEditor);
     this.processes.onEvent((event) => {
@@ -904,39 +911,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  /**
-   * Starts a run once the one before it has stopped. A message sent mid-run interrupts it, and the
-   * interrupted run must record its tool results before the new message is added after them.
-   */
+  /** Starts a run once the one before it has stopped. */
   private async startRun(session: Session, run: Run, isRetry: boolean): Promise<void> {
-    const chat = this.chatRun(session);
-    chat.abort?.abort();
-    this.resolvePending(chat, 'reject');
-    const previous = chat.running;
-    chat.queuedRuns++;
-    const current = (async () => {
-      try {
-        await Promise.race([previous, new Promise((resolve) => setTimeout(resolve, STOP_WAIT_MS))]);
-      } finally {
-        chat.queuedRuns--;
-      }
-      // Messages sent too late for a run to read them start the one after it.
-      for (let next: Run | undefined = run, retry = isRetry; next; next = this.takeLeftover(chat), retry = false) {
-        await this.run(session, next, retry);
-      }
-    })();
-    chat.running = current.catch(() => undefined);
-    await current;
+    await this.queue.start(session, run, isRetry);
   }
 
   /** True once a newer run of the same chat has taken over, or is waiting to: this one must leave the UI to it. */
   private handedOver(chat: ChatRun, abort: AbortController): boolean {
-    return chat.abort !== abort || chat.queuedRuns > 0;
+    return this.queue.handedOver(chat, abort);
   }
 
   /** A message sent while a run works on this chat goes to that run, unless it switches plan mode. */
   private canSteer(chat: ChatRun, run: Run): boolean {
-    return !!chat.abort && !chat.abort.signal.aborted && chat.queuedRuns === 0 && run.plan === chat.plan;
+    return this.queue.canSteer(chat, run);
   }
 
   /** Hands a message to the run in progress, which reads it before its next step. */
@@ -954,37 +941,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
     const shown: Run = { ...run, shown: true };
     const content = buildUserContent(run.text, parts, '', run.images, run.files);
-    if (chat.abort === active && !active?.signal.aborted) {
-      chat.steering.push({ run: shown, content });
-      // A command or wait in progress gives way, so the agent reads this now, not when it ends.
-      chat.steerSignal.abort();
-      this.postSteering(chat);
-    } else {
-      // The run ended while the message was being prepared: it starts the next one.
-      await this.startRun(session, shown, false);
-    }
+    // Reading those files takes time, in which the run may have ended: then it starts the next one.
+    if (!this.queue.addSteering(chat, active, shown, content)) await this.startRun(session, shown, false);
   }
 
   /** Removes and returns the messages waiting for the chat's run. */
   private takeSteering(chat: ChatRun): { run: Run; content: ChatMessage['content'] }[] {
-    const taken = chat.steering;
-    if (chat.steerSignal.signal.aborted) chat.steerSignal = new AbortController();
-    if (taken.length === 0) return [];
-    chat.steering = [];
-    this.postSteering(chat);
-    return taken;
-  }
-
-  /** The run for messages a finished run did not read, if they should get one of their own. */
-  private takeLeftover(chat: ChatRun): Run | undefined {
-    const left = this.takeSteering(chat);
-    if (left.length === 0) return undefined;
-    if (chat.queuedRuns > 0) {
-      // A newer message is about to run: these go in first, so it reads everything in order.
-      for (const s of left) chat.session.history.push({ role: 'user', content: s.content });
-      return undefined;
-    }
-    return mergeRuns(left.map((s) => s.run));
+    return this.queue.takeSteering(chat);
   }
 
   private postSteering(chat: ChatRun): void {

@@ -271,7 +271,7 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
 - [x] **10.12** Run-state model and stream-delta batching. `packages/core/session/runState.ts` (`Run`, `mergeRuns`, `ChatRun`, `newChatRun`) and `deltaBatcher.ts` (`DeltaBatcher`, with the flush delay injectable so tests need no real time).
 - [x] **10.13** Session lifecycle in `packages/core/session/ChatSessions.ts`: load-once, recover-interrupted, new/switch/delete, the chat list, and the throttled progress save. The host keeps `session` and `runs` as getters onto it, so the 47 existing call sites did not churn.
-- [ ] **10.14** Run queueing and steering. **Tests first** — the subtlest concurrency logic in the project, with none today.
+- [x] **10.14** Run queueing and steering → `packages/core/session/RunQueue.ts`: `start`, `handedOver`, `canSteer`, `addSteering`, `takeSteering`, `takeLeftover`. The wait before overtaking a run is injectable, so tests need no real time. `steer()` stays in the host (it reads the editor and gathers context); the race it guarded became `addSteering()` returning false, and the host starts a run of its own instead.
 - [ ] **10.15** The agent run itself: provider choice, key fetch, registry + MCP assembly, retrieval, system prompt, checkpoint, subagent runner, error and pause handling.
 - [ ] **10.16** Approvals, command rules, checkpoints/undo, whole-chat changes, process panel state, task list, model selection, attachments, `@`-mention search (`workspace.findFiles` → the existing `walkFiles`).
 - [ ] **10.17** The MCP add-server **flow** as a step machine over `PromptsPort`; the questions stay native in both hosts so an API key never reaches the renderer.
