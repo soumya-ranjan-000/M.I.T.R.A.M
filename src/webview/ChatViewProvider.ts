@@ -17,9 +17,8 @@ import { repairToolPairs } from '@mitram/core/agent/contextManager';
 import { ReadResult, readAttachment } from '@mitram/core/agent/fileReaders';
 import { buildSubagentPrompt, buildSystemPrompt } from '@mitram/core/agent/SystemPrompt';
 import { Slots, createSubagentRunner } from '@mitram/core/agent/subagents';
-import { AnthropicProvider } from '@mitram/core/providers/AnthropicProvider';
-import { OpenAIProvider, openAIEndpointProblem, usesOpenAI } from '@mitram/core/providers/OpenAIProvider';
-import { ChatMessage, ModelProvider, describeError } from '@mitram/core/providers/ModelProvider';
+import { usesOpenAI } from '@mitram/core/providers/OpenAIProvider';
+import { ChatMessage, describeError } from '@mitram/core/providers/ModelProvider';
 import { CommandRuleStore } from '@mitram/core/storage/commandRules';
 import { SecretStore } from '@mitram/core/storage/secrets';
 import { Session, SessionStore, titleFrom } from '@mitram/core/storage/sessions';
@@ -27,10 +26,8 @@ import { readSettings } from '@mitram/core/storage/settings';
 import type { ActiveEditorContext, ConfigPort } from '@mitram/core/ports';
 import { Checkpoint, withCheckpoint } from '@mitram/core/safety/checkpoints';
 import { ChatChangeStore } from '@mitram/core/safety/chatChanges';
-import { isAutoApproved } from '@mitram/core/safety/approvalPolicy';
 import {
   CommandRule,
-  compileAnchoredPatterns,
   compilePatterns,
   describeRule,
   hasShellSyntax,
@@ -76,6 +73,8 @@ import { ChatRun, Run, mergeRuns } from '@mitram/core/session/runState';
 import { DELTA_FLUSH_MS, DeltaBatcher } from '@mitram/core/session/deltaBatcher';
 import { ChatSessions } from '@mitram/core/session/ChatSessions';
 import { RunQueue } from '@mitram/core/session/RunQueue';
+import { resolveProvider } from '@mitram/core/agent/resolveProvider';
+import { createAutoApproval } from '@mitram/core/safety/autoApproval';
 
 const SLOT_NOTE = 'Waiting for another chat to finish…';
 /** How often the list of chats working out of sight is refreshed while they work. */
@@ -969,36 +968,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const chat = this.chatRun(session);
     const settings = readSettings(this.config);
     const model = this.activeModel();
-    const openai = usesOpenAI(settings, model);
-    const apiKey = openai ? await this.secrets.getOpenAIKey() : await this.secrets.getApiKey();
-    const problem = openai
-      ? openAIEndpointProblem(settings.openai.endpoint)
-      : !settings.endpoint
-        ? 'No endpoint configured. Set "mitram.endpoint" in your user settings to your Azure Foundry URL, or "mitram.openai.endpoint" for an OpenAI model.'
-        : null;
-    if (problem || !apiKey) {
-      this.failRun(chat, problem ?? `No API key set. Run "M.I.T.R.A.M: Set ${openai ? 'OpenAI ' : ''}API Key".`, true);
+    const chosen = await resolveProvider({ settings, model, secrets: this.secrets });
+    if (!chosen.ok) {
+      this.failRun(chat, chosen.message, true);
       return;
     }
+    const { provider, kind } = chosen;
 
-    const provider: ModelProvider = openai
-      ? new OpenAIProvider({
-          endpoint: settings.openai.endpoint,
-          apiKey,
-          model,
-          apiVersion: settings.openai.apiVersion,
-          maxTokens: settings.maxTokens,
-        })
-      : new AnthropicProvider({
-          baseURL: settings.endpoint,
-          apiKey,
-          model,
-          maxTokens: settings.maxTokens,
-          promptCaching: settings.promptCaching,
-          reasoning: settings.showReasoning,
-        });
-
-    this.logger.addSecret(apiKey);
+    // Registered before anything can log, so the key is redacted wherever it might appear.
+    this.logger.addSecret(chosen.apiKey);
     chat.abort?.abort();
     const abort = new AbortController();
     chat.abort = abort;
@@ -1080,25 +1058,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     const date = new Date().toISOString().slice(0, 10);
     const projectInstructions = instructionsPromise ? await instructionsPromise : null;
-    const autoApprove = (tool: Tool, input: unknown) =>
-      isAutoApproved(
-        tool.name,
-        input,
-        {
-          skipApprovalPrompts: settings.skipApprovalPrompts,
-          autoApproveEdits: settings.autoApproveEdits,
-          autoApproveSafeCommands: settings.autoApproveSafeCommands,
-          autoApproveCommands: compileAnchoredPatterns(settings.autoApproveCommands),
-          // Read the saved rules on every call, so "Always allow" applies within this run too.
-          allowedCommands: this.commandRules.list(),
-          autoApproveMcpReads: settings.autoApproveMcpReads,
-          mcpReadOnlyTools: this.mcp?.readOnlyToolNames(),
-          // Read on every call, so switching it on or off applies to a run already going.
-          agenticMode: readSettings(this.config).agenticMode,
-          autoApproveAll: readSettings(this.config).autoApproveAll,
-        },
-        chat.alwaysAllowed,
-      );
+    const autoApprove = createAutoApproval({
+      settings,
+      // These three are read again on every call, so a decision the user makes mid-run applies
+      // to the next tool call rather than the next run.
+      commandRules: () => this.commandRules.list(),
+      mcpReadOnlyTools: () => this.mcp?.readOnlyToolNames(),
+      liveSettings: () => readSettings(this.config),
+      alwaysAllowed: chat.alwaysAllowed,
+    });
     const subagents =
       useSubagents && root
         ? createSubagentRunner({
@@ -1123,7 +1091,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     let pausedFor: Exclude<PauseReason, 'stopped' | 'interrupted'> | undefined;
     let pausedSteps = 0;
     const pausedText = { steps: 'It used all of its steps. Open the chat to continue.', time: 'It reached the time limit. Open the chat to continue.', stuck: 'It kept repeating one action. Open the chat to guide it.' };
-    this.logger.info(`run start: model=${model} api=${openai ? 'openai' : 'anthropic'} plan=${run.plan} tools=${registry.size} retry=${isRetry}`);
+    this.logger.info(`run start: model=${model} api=${kind} plan=${run.plan} tools=${registry.size} retry=${isRetry}`);
     try {
       if (!this.runSlots.free) {
         chat.queuedForSlot = true;

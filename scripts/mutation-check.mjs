@@ -1,18 +1,17 @@
-// One-shot check that test/runQueue.test.ts actually constrains RunQueue.
+// Checks that the tests for the trickiest parts of core actually constrain them.
 //
-// RunQueue was moved out of ChatViewProvider verbatim, so the tests were written after the code
-// they describe. Tests written that way can pass without testing anything. This breaks each
-// subtle behaviour in turn and checks that the test meant to catch it does.
+// These modules were moved out of ChatViewProvider verbatim, so their tests were written after
+// the code they describe. Tests written that way can pass without testing anything. This breaks
+// each subtle behaviour in turn and checks that the test meant to catch it does.
+//
+// Re-run after changing any module listed below.
 //
 // Run: node scripts/mutation-check.mjs
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const TARGET = 'packages/core/session/RunQueue.ts';
-const TESTS = 'test/runQueue.test.ts';
-
-/** Each: what is broken, the edit that breaks it, and the test that must notice. */
-const mutations = [
+/** Each mutation: what is broken, the edit that breaks it, and the test that must notice. */
+const runQueueMutations = [
   {
     what: 'a waiting run is counted only after the wait, not before',
     // Note: moving this *inside* the IIFE but still before the first await would change nothing,
@@ -73,45 +72,136 @@ const mutations = [
   },
 ];
 
-const original = readFileSync(TARGET, 'utf8');
+/**
+ * Each of these breaks one of the three things `createAutoApproval` reads again on every call.
+ * Capturing any of them would mean the user turns a safety setting off and the agent keeps going
+ * as though it were on, so each must be caught.
+ */
+const autoApprovalMutations = [
+  {
+    what: 'the saved command rules are read once, when the run starts',
+    edits: [
+      {
+        find: `  return (tool: Tool, input: unknown) => {`,
+        replace: `  const hoistedRules = deps.commandRules();\n  return (tool: Tool, input: unknown) => {`,
+      },
+      { find: `      allowedCommands: deps.commandRules(),`, replace: `      allowedCommands: hoistedRules,` },
+    ],
+    expect: 'picks up a command rule saved during the run',
+  },
+  {
+    what: 'agentic mode and approve-everything are read once, when the run starts',
+    edits: [
+      {
+        find: `  return (tool: Tool, input: unknown) => {\n    const live = deps.liveSettings();`,
+        replace: `  const live = deps.liveSettings();\n  return (tool: Tool, input: unknown) => {`,
+      },
+    ],
+    expect: 'stops approving the moment agentic mode is turned off',
+  },
+  {
+    what: 'which MCP tools are read-only is read once, when the run starts',
+    edits: [
+      {
+        find: `  return (tool: Tool, input: unknown) => {`,
+        replace: `  const hoistedReadOnly = deps.mcpReadOnlyTools();\n  return (tool: Tool, input: unknown) => {`,
+      },
+      { find: `      mcpReadOnlyTools: deps.mcpReadOnlyTools(),`, replace: `      mcpReadOnlyTools: hoistedReadOnly,` },
+    ],
+    expect: 'notices an MCP server connecting mid-run',
+  },
+  {
+    what: 'the allowed-for-this-chat set is copied, so later answers are missed',
+    edits: [
+      {
+        find: `  return (tool: Tool, input: unknown) => {`,
+        replace: `  const frozenAllowed = new Set(deps.alwaysAllowed);\n  return (tool: Tool, input: unknown) => {`,
+      },
+      // Anchored on the call site, not on `deps.alwaysAllowed)` alone: that shorter string also
+      // occurs in the line the edit above inserts, so it would rewrite that one instead.
+      {
+        find: `    return isAutoApproved(tool.name, input, approval, deps.alwaysAllowed);`,
+        replace: `    return isAutoApproved(tool.name, input, approval, frozenAllowed);`,
+      },
+    ],
+    expect: 'picks up a tool the user allowed for the rest of the chat',
+  },
+  {
+    what: 'approved-command patterns are not anchored to the whole command',
+    edits: [
+      {
+        find: `import { CommandRule, compileAnchoredPatterns } from './commandPolicy';`,
+        replace: `import { CommandRule, compileAnchoredPatterns, compilePatterns } from './commandPolicy';`,
+      },
+      { find: `compileAnchoredPatterns(settings.autoApproveCommands)`, replace: `compilePatterns(settings.autoApproveCommands)` },
+    ],
+    expect: 'keeps patterns anchored to the whole command',
+  },
+];
+
+const suites = [
+  { target: 'packages/core/session/RunQueue.ts', tests: 'test/runQueue.test.ts', mutations: runQueueMutations },
+  { target: 'packages/core/safety/autoApproval.ts', tests: 'test/autoApproval.test.ts', mutations: autoApprovalMutations },
+];
+
+let total = 0;
 let survived = 0;
 
-try {
-  for (const { what, find, replace, expect } of mutations) {
-    if (!original.includes(find)) {
-      console.log(`SKIP  ${what}\n      (the code it targets has changed; update this script)`);
-      survived++;
-      continue;
-    }
-    writeFileSync(TARGET, original.replace(find, replace));
+for (const suite of suites) {
+  const original = readFileSync(suite.target, 'utf8');
+  console.log(`\n${suite.target}`);
 
-    // A mutation that does not compile proves nothing: the tests would "fail" for the wrong
-    // reason, or not run at all, and that must not be read as the suite having caught something.
-    try {
-      execFileSync('npx', ['tsc', '--noEmit', '--project', 'packages/core/tsconfig.json'], { encoding: 'utf8', stdio: 'pipe' });
-    } catch {
-      console.log(`INVALID  ${what}\n         (the mutation does not compile; rewrite it)`);
-      survived++;
-      continue;
-    }
+  try {
+    for (const mutation of suite.mutations) {
+      total++;
+      const { what, expect } = mutation;
+      // A mutation is one or more edits; the single-edit form is the common case.
+      const edits = mutation.edits ?? [{ find: mutation.find, replace: mutation.replace }];
 
-    let output = '';
-    try {
-      output = execFileSync('npx', ['vitest', 'run', TESTS, '--testTimeout=2000'], { encoding: 'utf8', stdio: 'pipe' });
-    } catch (error) {
-      output = `${error.stdout ?? ''}${error.stderr ?? ''}`;
-    }
+      let mutated = original;
+      let applied = true;
+      for (const { find, replace } of edits) {
+        if (!mutated.includes(find)) {
+          applied = false;
+          break;
+        }
+        mutated = mutated.replace(find, replace);
+      }
+      if (!applied) {
+        console.log(`  SKIP      ${what}\n            (the code it targets has changed; update this script)`);
+        survived++;
+        continue;
+      }
+      writeFileSync(suite.target, mutated);
 
-    const caught = output.includes(expect) && /Tests.*failed/.test(output);
-    console.log(`${caught ? 'caught' : 'SURVIVED'}  ${what}`);
-    if (!caught) {
-      survived++;
-      console.log(`          expected "${expect}" to fail, and it did not`);
+      // A mutation that does not compile proves nothing: the tests would "fail" for the wrong
+      // reason, or not run at all, and that must not be read as the suite having caught something.
+      try {
+        execFileSync('npx', ['tsc', '--noEmit', '--project', 'packages/core/tsconfig.json'], { encoding: 'utf8', stdio: 'pipe' });
+      } catch {
+        console.log(`  INVALID   ${what}\n            (the mutation does not compile; rewrite it)`);
+        survived++;
+        continue;
+      }
+
+      let output = '';
+      try {
+        output = execFileSync('npx', ['vitest', 'run', suite.tests, '--testTimeout=2000'], { encoding: 'utf8', stdio: 'pipe' });
+      } catch (error) {
+        output = `${error.stdout ?? ''}${error.stderr ?? ''}`;
+      }
+
+      const caught = output.includes(expect) && /Tests.*failed/.test(output);
+      console.log(`  ${caught ? 'caught   ' : 'SURVIVED '} ${what}`);
+      if (!caught) {
+        survived++;
+        console.log(`            expected "${expect}" to fail, and it did not`);
+      }
     }
+  } finally {
+    writeFileSync(suite.target, original);
   }
-} finally {
-  writeFileSync(TARGET, original);
 }
 
-console.log(`\n${mutations.length - survived}/${mutations.length} caught`);
+console.log(`\n${total - survived}/${total} caught`);
 process.exit(survived === 0 ? 0 : 1);
