@@ -2,7 +2,7 @@ import type { McpManager } from '../mcp/McpManager';
 import { createFileTool, editFileTool } from './editFile';
 import { getDiagnosticsTool } from './getDiagnostics';
 import { listDirTool } from './listDir';
-import { listProcessesTool, readProcessOutputTool, stopProcessTool } from './processTools';
+import { listProcessesTool, readProcessOutputTool, restartProcessTool, stopProcessTool, writeProcessInputTool } from './processTools';
 import { readFileTool } from './readFile';
 import { runCommandTool } from './runCommand';
 import { findFilesTool, searchFilesTool } from './searchFiles';
@@ -22,7 +22,9 @@ export function createDefaultRegistry(): ToolRegistry {
     .register(runCommandTool)
     .register(readProcessOutputTool)
     .register(listProcessesTool)
-    .register(stopProcessTool);
+    .register(stopProcessTool)
+    .register(restartProcessTool)
+    .register(writeProcessInputTool);
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   type ImageAttachment,
   type McpPresetView,
   type McpServerView,
+  type PauseReason,
   type ProcessView,
   type SessionSummary,
   type TaskView,
@@ -50,7 +51,7 @@ const EXECUTE_PLAN_TEXT = 'The plan is approved. Please carry it out now, follow
 const FOLLOW_UPS = new Set([CONTINUE_TEXT, EXECUTE_PLAN_TEXT]);
 
 interface Budget {
-  reason: 'steps' | 'time' | 'stuck';
+  reason: PauseReason;
   steps: number;
 }
 
@@ -526,6 +527,8 @@ export function App() {
             {budget.reason === 'steps' && `Paused after ${budget.steps} steps.`}
             {budget.reason === 'time' && 'Paused: the time limit for one run was reached.'}
             {budget.reason === 'stuck' && 'Stopped: it kept repeating the same action.'}
+            {budget.reason === 'stopped' && 'Stopped. Continue picks up where it left off, or type to change course.'}
+            {budget.reason === 'interrupted' && 'The window closed or reloaded while this was working.'}
           </span>
           <button className="primary" onClick={continueRun}>
             <Icon name="send" size={13} /> Continue

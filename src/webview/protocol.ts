@@ -17,6 +17,11 @@ export interface Board {
 
 export type ToolStatus = 'pending' | 'running' | 'ok' | 'error' | 'rejected';
 export type ApprovalDecision = 'approve' | 'reject' | 'always';
+/**
+ * Why a run ended before its work was done, so it can be continued: out of steps or time, going
+ * in circles, stopped by the user, or cut off because the window closed or reloaded.
+ */
+export type PauseReason = 'steps' | 'time' | 'stuck' | 'stopped' | 'interrupted';
 
 /** The tool that hands a task to a sub-agent. Its card shows the sub-agent's own tool calls. */
 export const SUBAGENT_TOOL = 'delegate_task';
@@ -285,7 +290,7 @@ export type HostToWebview =
   /** How the transcript is drawn, from the user's settings. */
   | { type: 'displaySettings'; collapseToolCalls: boolean }
   | { type: 'board'; board: Board }
-  | { type: 'budgetReached'; reason: 'steps' | 'time' | 'stuck'; steps: number }
+  | { type: 'budgetReached'; reason: PauseReason; steps: number }
   /** Every background process in the window. */
   | { type: 'processes'; list: ProcessView[] }
   /** Output of the watched process: appended, or replacing what the panel has when `reset`. */

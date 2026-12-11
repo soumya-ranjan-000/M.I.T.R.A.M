@@ -72,3 +72,20 @@ export function applyHostEvent(messages: DisplayMessage[], event: HostToWebview)
       return messages;
   }
 }
+
+/**
+ * Marks tool cards still running or waiting for approval as interrupted: after a reload nothing is
+ * running them any more, and a spinner that never ends reads as a hang. Returns the same array if
+ * there was nothing to change.
+ */
+export function settleInterrupted(messages: DisplayMessage[], note = 'Interrupted: the window closed or reloaded while this ran.'): DisplayMessage[] {
+  const open = (c: ToolCall) => c.status === 'running' || c.status === 'pending';
+  const settle = <T extends ToolCall>(c: T): T => (open(c) ? { ...c, status: 'error', output: c.output ? `${c.output}\n\n${note}` : note } : c);
+  let changed = false;
+  const next = messages.map((m) => {
+    if (m.role !== 'tool' || !(open(m) || m.steps?.some(open))) return m;
+    changed = true;
+    return { ...settle(m), ...(m.steps ? { steps: m.steps.map(settle) } : {}) };
+  });
+  return changed ? next : messages;
+}

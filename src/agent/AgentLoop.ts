@@ -69,6 +69,18 @@ export interface AgentOptions {
   /** Messages the user sent while the run was working. Called between steps; the model reads them next. */
   takeMessages?: () => ChatMessage[];
   /**
+   * The signal that a message is waiting in `takeMessages`: it aborts when one arrives, and a fresh
+   * one is returned once they have been taken. Long tool calls hand back control when it fires, and
+   * calls not yet started are skipped, so the agent reads the message promptly.
+   */
+  interrupt?: () => AbortSignal;
+  /**
+   * Asks the loop to finish early when `signal` aborts: `message` is added to the conversation,
+   * tool calls give way as for `interrupt`, the finish checks no longer send it back to work, and
+   * after `steps` more model turns it stops. Used to bring a sub-agent back when the user writes.
+   */
+  wrapUp?: { signal: AbortSignal; message: string; steps: number };
+  /**
    * Runs calls that need approval (the prompt and the call itself) one at a time across every
    * agent sharing it, so parallel sub-agents never write at once or stack up approval prompts.
    */
@@ -95,6 +107,9 @@ export async function runAgent(options: AgentOptions): Promise<void> {
   const startedAt = now();
   // The user has just said something: answer it before pausing for time.
   let steered = false;
+  /** Model turns left once wrapping up; undefined until then. */
+  let wrapUpLeft: number | undefined;
+  const interrupt = options.wrapUp ? () => options.wrapUp!.signal : options.interrupt;
   const takeMessages = (): boolean => {
     const sent = options.takeMessages?.() ?? [];
     history.push(...sent);
@@ -113,6 +128,17 @@ export async function runAgent(options: AgentOptions): Promise<void> {
       return;
     }
     steered = false;
+
+    if (options.wrapUp?.signal.aborted) {
+      if (wrapUpLeft === undefined) {
+        wrapUpLeft = options.wrapUp.steps;
+        history.push({ role: 'user', content: options.wrapUp.message });
+        onEvent({ type: 'notice', text: 'Asked to wrap up and report.' });
+      } else if (--wrapUpLeft <= 0) {
+        onEvent({ type: 'notice', text: 'Stopped while wrapping up.' });
+        return;
+      }
+    }
 
     if (options.contextWindow) {
       const trimmed = await manageContextAsync(history, {
@@ -177,6 +203,8 @@ export async function runAgent(options: AgentOptions): Promise<void> {
         onEvent({ type: 'notice', text: 'The response was cut off (max tokens reached).' });
         return;
       }
+      // Asked to wrap up: its report is what is wanted now, not more work.
+      if (wrapUpLeft !== undefined) return;
       // The model wants to stop: make sure it has checked its work and finished its plan.
       const check = tracker.checkFinish(options.getBoard?.(), { verify: options.verifyBeforeDone ?? false });
       if (check.action === 'nudge') {
@@ -194,9 +222,20 @@ export async function runAgent(options: AgentOptions): Promise<void> {
     let stuck = false;
     // Calls to tools that change nothing (reads, searches, sub-agents) run at the same time;
     // the others run one by one, in the order the model asked for them.
-    for (const batch of batchCalls(toolUses, registry)) {
+    const batches = batchCalls(toolUses, registry);
+    for (const [index, batch] of batches.entries()) {
       if (ctx.signal.aborted) {
         for (const use of batch) results.push(toolResult(use.id, 'Cancelled by the user.', true));
+        continue;
+      }
+      // The user said something since these calls were planned: let the model read it before it
+      // does any more. The first batch still runs, so a message never stops all progress.
+      if (index > 0 && interrupt?.().aborted) {
+        for (const use of batch) {
+          results.push(
+            toolResult(use.id, 'Not run: the user sent a new message before this call started. Read it first, and make this call again only if it still fits what they want.', true),
+          );
+        }
         continue;
       }
       if (stop === 'max_tokens') {
@@ -208,7 +247,7 @@ export async function runAgent(options: AgentOptions): Promise<void> {
       }
       // Every call must get a result, even if running it fails in a way the tool did not catch.
       const runs = await Promise.all(
-        batch.map((use) => executeTool(use, options).catch((error) => finished(use.id, (error as Error)?.message || 'Tool failed.', 'error'))),
+        batch.map((use) => executeTool(use, { ...options, interrupt }).catch((error) => finished(use.id, (error as Error)?.message || 'Tool failed.', 'error'))),
       );
       batch.forEach((use, i) => {
         const done = runs[i];
@@ -312,6 +351,8 @@ async function executeTool(use: ToolUse, options: AgentOptions): Promise<ToolRun
   let reported = 0;
   const ctx: ToolContext = {
     ...options.ctx,
+    // Only this loop reads the user's messages: a sub-agent's calls must not give way to them.
+    interrupt: options.interrupt?.(),
     callId: use.id,
     files: reportWrites(options.ctx.files, written, use.id, options.onFileChange),
     progress: (output) => {

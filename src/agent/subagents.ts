@@ -84,11 +84,25 @@ export function subagentTools(registry: ToolRegistry, mode: SubagentMode): ToolR
   return mode === 'explore' ? tools.readOnly() : tools;
 }
 
-const STOPPED: Record<'steps' | 'time' | 'stuck', string> = {
+const STOPPED: Record<'steps' | 'time' | 'stuck' | 'steered', string> = {
   steps: 'it used all of its steps',
   time: 'it ran out of time',
   stuck: 'it kept repeating the same action',
+  steered: 'the user sent you a new message, so it was asked to wrap up early',
 };
+
+/** Model turns a sub-agent gets to report once asked to wrap up. */
+export const WRAP_UP_STEPS = 2;
+
+/** What a sub-agent is told when the user writes to the main agent while it works. */
+export const WRAP_UP_MESSAGE =
+  '[From the harness, not the user] The user has sent the agent that delegated this task a new message, which may change the plan. ' +
+  'Do not start anything new. Write your final report now: what you found or changed so far, what is left undone, and anything half-finished ' +
+  '(for example a command still running in the background, with its process id).';
+
+/** Returned for a sub-agent that never started because the user wrote first. */
+export const NOT_STARTED =
+  '[Not started: the user sent you a new message while this task waited for a free sub-agent. Read the message first, and delegate this task again only if it still fits what they want.]';
 
 function lastText(history: ChatMessage[]): string {
   for (let i = history.length - 1; i >= 0; i--) {
@@ -129,8 +143,23 @@ export function createSubagentRunner(deps: SubagentDeps): SubagentRunner {
       const readOnly = tools.readOnly().size === tools.size;
 
       if (!slots.free) note(`Queued: ${deps.maxConcurrent} sub-agent${deps.maxConcurrent === 1 ? ' is' : 's are'} already working`);
-      return slots.use(ctx.signal, async () => {
+      // The user writing first means a queued task is not started: the plan may have changed.
+      const steered = ctx.interrupt;
+      const waitSignal = steered ? AbortSignal.any([ctx.signal, steered]) : ctx.signal;
+      const notStarted = () => {
         note('');
+        deps.log?.('subagent not started: the user sent a message first');
+        return NOT_STARTED;
+      };
+      if (steered?.aborted) return notStarted();
+      let started = false;
+      return slots.use(waitSignal, async () => {
+        started = true;
+        if (steered?.aborted) return notStarted();
+        note('');
+        // Shown on the card once the sub-agent is asked to wrap up.
+        const onSteer = () => note('Wrapping up: you sent a new message');
+        steered?.addEventListener('abort', onSteer, { once: true });
         deps.log?.(`subagent start: mode=${readOnly ? 'explore' : 'implement'} tools=${tools.size}`);
         const changed = new Set<string>();
         const history: ChatMessage[] = [{ role: 'user', content: task.prompt }];
@@ -154,6 +183,7 @@ export function createSubagentRunner(deps: SubagentDeps): SubagentRunner {
           onFileChange: deps.onFileChange,
           isAutoApproved: deps.isAutoApproved,
           requestApproval: (request) => deps.requestApproval(request, task.callId),
+          wrapUp: steered ? { signal: steered, message: WRAP_UP_MESSAGE, steps: WRAP_UP_STEPS } : undefined,
           exclusive: (fn) => {
             if (!writes.free) note('Waiting for another sub-agent to finish a change');
             return writes.use(ctx.signal, () => {
@@ -163,9 +193,17 @@ export function createSubagentRunner(deps: SubagentDeps): SubagentRunner {
           },
         });
 
+        steered?.removeEventListener('abort', onSteer);
+        // Only if the request reached it: one that finished as the user wrote did not stop early.
+        if (!stopped && history.some((m) => m.role === 'user' && m.content === WRAP_UP_MESSAGE)) stopped = 'steered';
+        if (steered?.aborted) note('');
         const files = [...changed].map((abs) => path.relative(ctx.root, abs));
         deps.log?.(`subagent done: calls=${calls} changed=${files.length}${stopped ? ` stopped=${stopped}` : ''}`);
         return buildReport(history, stopped, files);
+      }).catch((error: unknown) => {
+        // Gave up waiting for a slot because the user wrote, not because the run was stopped.
+        if (!started && steered?.aborted && !ctx.signal.aborted) return notStarted();
+        throw error;
       });
     },
   };

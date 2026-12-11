@@ -17,6 +17,28 @@ const WARN_AT = 3;
 const STOP_AT = 5;
 const WINDOW = 10;
 const MAX_NUDGES = 2;
+/** Failures in a row with the same error, whatever the inputs: an edit that keeps missing, a command that keeps failing. */
+const ERROR_WARN_AT = 3;
+const ERROR_STOP_AT = 6;
+
+/**
+ * The part of a result that says what happened, without what changes from run to run: durations,
+ * clock times, long ids, ports and pids, and colour codes. Two runs of `npm test` failing on the same
+ * test then compare equal though "Duration 2.43s" differs, while a count of failures that goes down
+ * still reads as progress.
+ */
+export function normalizeOutput(output: string): string {
+  return output
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+    .replace(/\b\d{1,2}:\d{2}(:\d{2})?(\.\d+)?\b/g, '#')
+    .replace(/\d+(\.\d+)?\s?(ms|s|sec|secs|seconds|m|min|minutes|h)\b/gi, '#')
+    .replace(/\b\d+\.\d+\b/g, '#')
+    .replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,}\b/gi, '#')
+    .replace(/\b\d{4,}\b/g, '#')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 500);
+}
 
 function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
@@ -45,6 +67,8 @@ export class RunTracker {
   private verificationDeclined = false;
   private readonly recent: { signature: string; outcome: string }[] = [];
   private nudges = 0;
+  /** The current streak of failures with one error, and how long it is. */
+  private errorStreak = { key: '', count: 0 };
 
   /** Edited files that no passing check has covered since. */
   unverifiedFiles(): string[] {
@@ -60,14 +84,21 @@ export class RunTracker {
     if (name === 'update_board') return 'ok';
 
     const signature = `${name}:${stable(input)}`;
-    this.recent.push({ signature, outcome: `${outcome}:${output.slice(0, 500)}` });
+    const normalized = normalizeOutput(output);
+    this.recent.push({ signature, outcome: `${outcome}:${normalized}` });
     if (this.recent.length > WINDOW) this.recent.shift();
+
+    // The same failure again and again, even with different inputs: e.g. edits whose old text
+    // never matches. A command that fails is an error only by its exit code, which is in the text.
+    const failed = outcome === 'error' || (name === 'run_command' && /^exit code [1-9]/.test(output));
+    const errorKey = failed ? `${name}:${normalized.slice(0, 200)}` : '';
+    this.errorStreak = errorKey && errorKey === this.errorStreak.key ? { key: errorKey, count: this.errorStreak.count + 1 } : { key: errorKey, count: errorKey ? 1 : 0 };
 
     // Repeating a call is only a problem if it keeps giving the same result.
     const last = this.recent[this.recent.length - 1];
     const same = this.recent.filter((r) => r.signature === last.signature && r.outcome === last.outcome).length;
-    if (same >= STOP_AT) return 'stop';
-    if (same >= WARN_AT) return 'warn';
+    if (same >= STOP_AT || this.errorStreak.count >= ERROR_STOP_AT) return 'stop';
+    if (same >= WARN_AT || this.errorStreak.count >= ERROR_WARN_AT) return 'warn';
     return 'ok';
   }
 

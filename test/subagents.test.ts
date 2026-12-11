@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Slots, createSubagentRunner, subagentTools } from '../src/agent/subagents';
+import { NOT_STARTED, Slots, WRAP_UP_MESSAGE, createSubagentRunner, subagentTools } from '../src/agent/subagents';
 import type { ModelProvider, ProviderEvent, StreamRequest } from '../src/providers/ModelProvider';
 import { createDelegateTaskTool } from '../src/tools/delegateTask';
 import { Delegation, Tool, ToolContext, ToolRegistry } from '../src/tools/Tool';
@@ -410,5 +410,131 @@ describe('createSubagentRunner', () => {
 
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.startsWith('call-1:'))).toBe(true);
+  });
+});
+
+describe('createSubagentRunner: the user writes while sub-agents work', () => {
+  const task = { callId: 'call-1', description: 'Investigate', prompt: 'Find the bug.', mode: 'explore' as const };
+
+  /**
+   * A sub-agent that reads a file every turn until told to wrap up, then reports. `onTurn` runs
+   * at the start of each request, so a test can send the user's message mid-task.
+   */
+  function busyProvider(seen: StreamRequest[], onTurn: (turn: number) => void = () => {}): ModelProvider {
+    let turn = 0;
+    return {
+      async *stream(request: StreamRequest): AsyncIterable<ProviderEvent> {
+        seen.push({ ...request, messages: structuredClone(request.messages) });
+        onTurn(++turn);
+        const last = request.messages[request.messages.length - 1];
+        if (last.content === WRAP_UP_MESSAGE) {
+          yield { type: 'text_delta', text: 'Partial report: checked a.ts and b.ts; c.ts left.' };
+          yield { type: 'stop', reason: 'end_turn' };
+          return;
+        }
+        yield { type: 'tool_use', toolUse: { id: `r${turn}`, name: 'read_file', input: { path: `f${turn}` } } };
+        yield { type: 'stop', reason: 'tool_use' };
+      },
+    };
+  }
+
+  it('asks a working sub-agent to wrap up, and says in the report that it stopped early', async () => {
+    const steer = new AbortController();
+    const seen: StreamRequest[] = [];
+    const notes: string[] = [];
+    const runner = createSubagentRunner(
+      runnerDeps(busyProvider(seen, (turn) => turn === 2 && steer.abort()), { maxSteps: 20, onNote: (_id, n) => notes.push(n) }),
+    );
+
+    const report = await runner.run(task, { ...ctx(), interrupt: steer.signal });
+
+    expect(report).toMatch(/^Partial report: checked a.ts and b.ts; c.ts left\./);
+    expect(report).toMatch(/asked to wrap up early/);
+    // It got the request after the turn that was under way, and stopped soon after.
+    expect(seen.length).toBe(3);
+    expect(seen[2].messages.at(-1)).toEqual({ role: 'user', content: WRAP_UP_MESSAGE });
+    expect(notes).toContain('Wrapping up: you sent a new message');
+    expect(notes.at(-1)).toBe('');
+  });
+
+  it('stops a sub-agent that keeps working after being asked to wrap up', async () => {
+    const steer = new AbortController();
+    let turns = 0;
+    // Never reports: it keeps calling tools whatever it is told.
+    const stubborn: ModelProvider = {
+      async *stream(): AsyncIterable<ProviderEvent> {
+        if (++turns === 2) steer.abort();
+        yield { type: 'tool_use', toolUse: { id: `r${turns}`, name: 'read_file', input: { path: `f${turns}` } } };
+        yield { type: 'stop', reason: 'tool_use' };
+      },
+    };
+    const report = await createSubagentRunner(runnerDeps(stubborn, { maxSteps: 50 })).run(task, { ...ctx(), interrupt: steer.signal });
+    // The turn under way, then two to report, then it is stopped.
+    expect(turns).toBe(4);
+    expect(report).toMatch(/asked to wrap up early/);
+  });
+
+  it('does not start a sub-agent that was still queued when the user wrote', async () => {
+    const steer = new AbortController();
+    let release = () => {};
+    const first: ModelProvider = {
+      async *stream(): AsyncIterable<ProviderEvent> {
+        await new Promise<void>((r) => (release = r));
+        yield { type: 'text_delta', text: 'first done' };
+        yield { type: 'stop', reason: 'end_turn' };
+      },
+    };
+    const runner = createSubagentRunner(runnerDeps(first, { maxConcurrent: 1 }));
+    const c = { ...ctx(), interrupt: steer.signal };
+    const one = runner.run(task, c);
+    const two = runner.run({ ...task, callId: 'call-2' }, c);
+    await tick();
+    steer.abort();
+    expect(await two).toBe(NOT_STARTED);
+    release();
+    expect(await one).toBe('first done');
+  });
+
+  it('does not call a report cut short when the sub-agent finished as the user wrote', async () => {
+    const steer = new AbortController();
+    const provider: ModelProvider = {
+      async *stream(): AsyncIterable<ProviderEvent> {
+        steer.abort();
+        yield { type: 'text_delta', text: 'All done.' };
+        yield { type: 'stop', reason: 'end_turn' };
+      },
+    };
+    const report = await createSubagentRunner(runnerDeps(provider)).run(task, { ...ctx(), interrupt: steer.signal });
+    expect(report).toBe('All done.');
+  });
+
+  it('still fails a queued sub-agent when the whole run is stopped', async () => {
+    const run = new AbortController();
+    const steer = new AbortController();
+    let release = () => {};
+    const slow: ModelProvider = {
+      async *stream(): AsyncIterable<ProviderEvent> {
+        await new Promise<void>((r) => (release = r));
+        yield { type: 'stop', reason: 'end_turn' };
+      },
+    };
+    const runner = createSubagentRunner(runnerDeps(slow, { maxConcurrent: 1 }));
+    const c = { ...ctx(run.signal), interrupt: steer.signal };
+    const one = runner.run(task, c).catch(() => 'stopped');
+    const two = runner.run({ ...task, callId: 'call-2' }, c);
+    await tick();
+    run.abort();
+    await expect(two).rejects.toThrow(/Abort/);
+    release();
+    await one;
+  });
+
+  it('lets the sub-agent\'s own long calls give way once it is asked to wrap up', async () => {
+    const steer = new AbortController();
+    const seenInterrupt: (AbortSignal | undefined)[] = [];
+    const registry = new ToolRegistry().register({ ...tool('read_file'), run: async (_i, c) => (seenInterrupt.push(c.interrupt), 'ok') });
+    const runner = createSubagentRunner(runnerDeps(busyProvider([], (turn) => turn === 1 && steer.abort()), { registry, maxSteps: 10 }));
+    await runner.run(task, { ...ctx(), interrupt: steer.signal });
+    expect(seenInterrupt[0]).toBe(steer.signal);
   });
 });
