@@ -45,6 +45,8 @@ import { McpManager } from '../mcp/McpManager';
 import { normalizeDirectory } from '../mcp/paths';
 import { MCP_PRESETS, McpPreset, PresetField, buildEntry, hasDesktopDisplay } from '../mcp/presets';
 import { McpTrustStore } from '../storage/mcpTrust';
+import { isMcpToolName } from '../mcp/naming';
+import { mcpDestructiveReason } from '../safety/mcpDestructive';
 import { createRegistry } from '../tools';
 import { createDelegateTaskTool } from '../tools/delegateTask';
 import { Tool, ToolRegistry } from '../tools/Tool';
@@ -272,7 +274,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('mitram.model')) this.postModel();
-        if (e.affectsConfiguration('mitram.collapseToolCalls')) this.postDisplaySettings();
+        if (e.affectsConfiguration('mitram.collapseToolCalls') || e.affectsConfiguration('mitram.agenticMode') || e.affectsConfiguration('mitram.autoApproveAll')) {
+          this.postDisplaySettings();
+        }
         // Reconnect when the servers change, so edits to settings.json take effect without a reload.
         if (e.affectsConfiguration('mitram.mcpServers')) void this.refreshMcp();
       }),
@@ -694,6 +698,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'setApiKey':
         void vscode.commands.executeCommand(usesOpenAI(readSettings(), this.activeModel()) ? 'mitram.setOpenAIApiKey' : 'mitram.setApiKey');
         break;
+      case 'setAgenticMode':
+        // User settings only: the setting is ignored anywhere a repository could set it.
+        await vscode.workspace.getConfiguration('mitram').update('agenticMode', message.enabled, vscode.ConfigurationTarget.Global);
+        this.postDisplaySettings();
+        break;
+      case 'setAutoApproveAll':
+        await vscode.workspace.getConfiguration('mitram').update('autoApproveAll', message.enabled, vscode.ConfigurationTarget.Global);
+        this.postDisplaySettings();
+        // Prompts already on screen would otherwise keep waiting for an answer the user no longer wants to give.
+        if (message.enabled) for (const chat of this.runs.values()) this.resolvePending(chat, 'approve');
+        break;
       case 'newChat':
         await this.newChat();
         break;
@@ -846,7 +861,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private postDisplaySettings(): void {
-    this.post({ type: 'displaySettings', collapseToolCalls: readSettings().collapseToolCalls });
+    const settings = readSettings();
+    this.post({
+      type: 'displaySettings',
+      collapseToolCalls: settings.collapseToolCalls,
+      agenticMode: settings.agenticMode,
+      autoApproveAll: settings.autoApproveAll,
+    });
   }
 
   /** Shows another chat. A run in the chat being left keeps going. */
@@ -1248,6 +1269,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           allowedCommands: this.commandRules.list(),
           autoApproveMcpReads: settings.autoApproveMcpReads,
           mcpReadOnlyTools: this.mcp?.readOnlyToolNames(),
+          // Read on every call, so switching it on or off applies to a run already going.
+          agenticMode: readSettings().agenticMode,
+          autoApproveAll: readSettings().autoApproveAll,
         },
         chat.alwaysAllowed,
       );
@@ -1530,6 +1554,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       name === 'run_command' ? suggestCommandRule(String((request.input as { command?: unknown } | null)?.command ?? '')) : null;
     if (rule) {
       this.emit(session, { type: 'toolAllowRule', id, label: describeRule(rule), usesShell: hasShellSyntax(rule.command), parentId });
+    }
+    // Agentic mode let every other MCP call through: say why this one still asks.
+    if (isMcpToolName(name) && readSettings().agenticMode) {
+      const reason = mcpDestructiveReason(name, request.input, this.mcp?.readOnlyToolNames());
+      if (reason) this.emit(session, { type: 'toolWarning', id, text: `Agentic mode still asks for this call: ${reason}.`, parentId });
     }
     const clash = this.otherChatEditing(chat, request);
     if (clash) {

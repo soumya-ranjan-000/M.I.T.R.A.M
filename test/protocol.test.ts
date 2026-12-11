@@ -174,3 +174,12 @@ describe('image attachments', () => {
     expect(isWebviewToHost({ type: 'attachFileData', data: 'UEsDBA==' })).toBe(false);
   });
 });
+
+describe('approval mode messages', () => {
+  it('accepts the two toggles only with a boolean', () => {
+    expect(isWebviewToHost({ type: 'setAgenticMode', enabled: true })).toBe(true);
+    expect(isWebviewToHost({ type: 'setAutoApproveAll', enabled: false })).toBe(true);
+    expect(isWebviewToHost({ type: 'setAgenticMode' })).toBe(false);
+    expect(isWebviewToHost({ type: 'setAutoApproveAll', enabled: 'yes' })).toBe(false);
+  });
+});

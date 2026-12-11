@@ -238,6 +238,8 @@ export type WebviewToHost =
   | { type: 'watchProcess'; id?: string }
   | { type: 'processAction'; id: string; action: ProcessAction }
   | { type: 'pickModel' }
+  | { type: 'setAgenticMode'; enabled: boolean }
+  | { type: 'setAutoApproveAll'; enabled: boolean }
   | { type: 'clearBoard' }
   | { type: 'continueRun' }
   | { type: 'managePermissions' }
@@ -288,7 +290,7 @@ export type HostToWebview =
   | { type: 'chatChanges'; files: ChangedFileView[] }
   | { type: 'modelInfo'; model: string }
   /** How the transcript is drawn, from the user's settings. */
-  | { type: 'displaySettings'; collapseToolCalls: boolean }
+  | { type: 'displaySettings'; collapseToolCalls: boolean; agenticMode: boolean; autoApproveAll: boolean }
   | { type: 'board'; board: Board }
   | { type: 'budgetReached'; reason: PauseReason; steps: number }
   /** Every background process in the window. */
@@ -429,6 +431,7 @@ export function isWebviewToHost(value: unknown): value is WebviewToHost {
       attachmentChars(v.images, v.files) <= MAX_MESSAGE_ATTACHMENT_CHARS
     );
   }
+  if (v.type === 'setAgenticMode' || v.type === 'setAutoApproveAll') return typeof v.enabled === 'boolean';
   if (v.type === 'readFiles') {
     return Array.isArray(v.uris) && v.uris.length <= 50 && v.uris.every((u) => typeof u === 'string');
   }

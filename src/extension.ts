@@ -110,6 +110,8 @@ export function activate(context: vscode.ExtensionContext): void {
           mcpProblems: s.mcpProblems.length,
           blockedMcpTools: s.blockedMcpTools.length,
           autoApproveMcpReads: s.autoApproveMcpReads,
+          agenticMode: s.agenticMode,
+          autoApproveAll: s.autoApproveAll,
         },
       });
       await vscode.env.clipboard.writeText(text);

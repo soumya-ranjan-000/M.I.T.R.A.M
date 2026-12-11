@@ -89,6 +89,8 @@ export function App() {
   const [mcpOpen, setMcpOpen] = useState(false);
   const [statusNote, setStatusNote] = useState('');
   const [collapseSteps, setCollapseSteps] = useState(true);
+  const [agenticMode, setAgenticMode] = useState(false);
+  const [autoApproveAll, setAutoApproveAll] = useState(false);
   /** Other chats working, or finished, out of sight. */
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [processes, setProcesses] = useState<ProcessView[]>([]);
@@ -170,6 +172,8 @@ export function App() {
           break;
         case 'displaySettings':
           setCollapseSteps(msg.collapseToolCalls);
+          setAgenticMode(msg.agenticMode);
+          setAutoApproveAll(msg.autoApproveAll);
           break;
         case 'tasks':
           setTasks(msg.tasks);
@@ -588,6 +592,8 @@ export function App() {
         activeFile={activeFile}
         hasSelection={hasSelection}
         planMode={planMode}
+        agenticMode={agenticMode}
+        autoApproveAll={autoApproveAll}
         model={model}
         usage={usage}
         onTogglePlan={() => setPlanMode((v) => !v)}

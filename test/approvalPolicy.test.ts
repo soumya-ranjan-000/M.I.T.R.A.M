@@ -156,3 +156,27 @@ describe('isAutoApproved', () => {
     });
   });
 });
+
+describe('agentic mode and auto-approve all', () => {
+  it('runs MCP tools without asking in agentic mode, unless the call looks destructive', () => {
+    const agentic = { ...off, agenticMode: true };
+    expect(isAutoApproved('mcp__playwright__browser_click', { element: 'Next' }, agentic, none)).toBe(true);
+    expect(isAutoApproved('mcp__github__delete_file', {}, agentic, none)).toBe(false);
+    expect(isAutoApproved('mcp__playwright__browser_evaluate', {}, agentic, none)).toBe(false);
+    // Only MCP tools: the agent's own edits and commands still follow their settings.
+    expect(isAutoApproved('edit_file', {}, agentic, none)).toBe(false);
+    expect(isAutoApproved('run_command', cmd('npm test'), agentic, none)).toBe(false);
+  });
+
+  it('asks for every MCP tool without agentic mode, as before', () => {
+    expect(isAutoApproved('mcp__playwright__browser_click', { element: 'Next' }, off, none)).toBe(false);
+  });
+
+  it('approves everything with auto-approve all, MCP tools and destructive calls included', () => {
+    const all = { ...off, autoApproveAll: true };
+    expect(isAutoApproved('edit_file', {}, all, none)).toBe(true);
+    expect(isAutoApproved('run_command', cmd('npm test && rm -rf build'), all, none)).toBe(true);
+    expect(isAutoApproved('mcp__github__delete_file', {}, all, none)).toBe(true);
+    expect(isAutoApproved('restart_process', { id: 'p1' }, all, none)).toBe(true);
+  });
+});

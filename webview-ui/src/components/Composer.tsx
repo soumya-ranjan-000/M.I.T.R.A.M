@@ -25,6 +25,10 @@ interface Props {
   activeFile: string | null;
   hasSelection: boolean;
   planMode: boolean;
+  /** MCP tools run without asking unless a call looks destructive. */
+  agenticMode: boolean;
+  /** No tool call asks for approval. */
+  autoApproveAll: boolean;
   model: string;
   usage: Usage | null;
   onTogglePlan: () => void;
@@ -49,7 +53,7 @@ const ATTACH_ITEMS: MenuItem[] = [
 const TOO_LARGE = 'Images and PDFs are limited to about 18 MB per message.';
 const fits = (images: ImageAttachment[], files: FileAttachment[]) => attachmentChars(images, files) <= MAX_MESSAGE_ATTACHMENT_CHARS;
 
-export function Composer({ busy, agentState, activeFile, hasSelection, planMode, model, usage, onTogglePlan, onSlash, onSend }: Props) {
+export function Composer({ busy, agentState, activeFile, hasSelection, planMode, agenticMode, autoApproveAll, model, usage, onTogglePlan, onSlash, onSend }: Props) {
   const [text, setText] = useState('');
   const [includeActive, setIncludeActive] = useState(true);
   const [mentions, setMentions] = useState<string[]>([]);
@@ -436,13 +440,42 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
               <Icon name="at" size={14} />
             </button>
             <button
-              className={`tool-btn${planMode ? ' on' : ''}`}
+              className={`tool-btn mode${planMode ? ' on' : ''}`}
               aria-pressed={planMode}
+              aria-label="Plan mode"
               onClick={onTogglePlan}
               title="Plan mode: investigate and propose a plan before changing anything (/plan)"
             >
               <Icon name="plan" size={14} />
               <span>Plan</span>
+            </button>
+            <button
+              className={`tool-btn mode agentic${agenticMode ? ' on' : ''}`}
+              aria-pressed={agenticMode}
+              aria-label="Agentic mode: run MCP tools without asking unless destructive"
+              onClick={() => postToHost({ type: 'setAgenticMode', enabled: !agenticMode })}
+              title={
+                agenticMode
+                  ? 'Agentic mode is on: MCP tools run without asking, except calls that look destructive (deleting, publishing, paying, running code). Click to turn it off.'
+                  : 'Agentic mode: run MCP tools without asking for approval, except calls that look destructive. Click to turn it on.'
+              }
+            >
+              <Icon name="bolt" size={14} />
+              <span>Agentic</span>
+            </button>
+            <button
+              className={`tool-btn mode approve-all${autoApproveAll ? ' on' : ''}`}
+              aria-pressed={autoApproveAll}
+              aria-label="Auto-approve all tool calls"
+              onClick={() => postToHost({ type: 'setAutoApproveAll', enabled: !autoApproveAll })}
+              title={
+                autoApproveAll
+                  ? 'Auto-approve is on: edits, commands and MCP tools run without asking. Blocked commands and tools stay blocked. Click to turn it off.'
+                  : 'Auto-approve: never ask before a tool call (edits, commands, MCP tools). Blocked commands and tools stay blocked. Click to turn it on.'
+              }
+            >
+              <Icon name="shield" size={14} />
+              <span>Auto</span>
             </button>
             <button className="tool-btn model" onClick={() => postToHost({ type: 'pickModel' })} title={`Model: ${model} (click to change, or /model)`}>
               <Icon name="chip" size={14} />
