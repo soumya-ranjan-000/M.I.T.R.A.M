@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
-import * as vscode from 'vscode';
-import { NotifyKind, NotifyMode, chooseChannel } from '@mitram/core/notifications/policy';
-import { notifyOs } from '@mitram/core/notifications/osNotify';
+import { NotifyKind, NotifyMode, chooseChannel } from './policy';
+import { notifyOs } from './osNotify';
 
 export interface NotifierDeps {
   mode: () => NotifyMode;
@@ -9,6 +8,15 @@ export interface NotifierDeps {
   viewVisible: () => boolean;
   openChat: () => void;
   log: (message: string) => void;
+  /** The app window has focus, so the user is already looking at it. */
+  windowFocused: () => boolean;
+  /** Working against a remote machine (SSH, container, WSL), where a desktop notification would fire on the wrong one. */
+  remote: () => boolean;
+  /**
+   * Show a message inside the app, with one action, and run `open` if the user takes it.
+   * The host decides what that looks like; it must not block.
+   */
+  showInApp: (kind: NotifyKind, text: string, action: string, open: () => void) => void;
 }
 
 /** The same message within this window is shown once (several sub-agents can ask at the same moment). */
@@ -30,7 +38,7 @@ export class Notifier {
     const channel = chooseChannel(
       this.deps.mode(),
       kind,
-      { windowFocused: vscode.window.state.focused, viewVisible, remote: !!vscode.env.remoteName },
+      { windowFocused: this.deps.windowFocused(), viewVisible, remote: this.deps.remote() },
       runMs,
     );
     if (channel === 'none') return;
@@ -44,17 +52,10 @@ export class Notifier {
     if (channel === 'os' && !this.osFailureLogged) {
       this.osFailureLogged = true;
       this.deps.log(
-        `notifications: no desktop notification could be raised on ${process.platform}${process.platform === 'linux' ? ' (is notify-send installed?)' : ''}; using VS Code messages instead`,
+        `notifications: no desktop notification could be raised on ${process.platform}${process.platform === 'linux' ? ' (is notify-send installed?)' : ''}; showing it in the app instead`,
       );
     }
-    this.showInApp(kind, title, body, chat?.open ?? this.deps.openChat);
-  }
-
-  private showInApp(kind: NotifyKind, title: string, body: string, open: () => void): void {
-    const show = kind === 'error' || kind === 'approval' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
-    void Promise.resolve(show(body ? `${title}: ${body}` : title, 'Open chat')).then((choice) => {
-      if (choice === 'Open chat') open();
-    });
+    this.deps.showInApp(kind, body ? `${title}: ${body}` : title, 'Open chat', chat?.open ?? this.deps.openChat);
   }
 }
 

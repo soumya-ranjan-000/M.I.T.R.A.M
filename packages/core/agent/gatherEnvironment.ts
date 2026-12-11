@@ -1,8 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import * as vscode from 'vscode';
-import { createDiagnosticsReader } from '../tools/vscodeHost';
-import { EnvironmentInfo } from '@mitram/core/agent/environment';
+import { EnvironmentInfo } from './environment';
+import type { DiagnosticsPort } from '../ports';
 
 const run = promisify(execFile);
 
@@ -15,16 +14,22 @@ async function git(root: string, args: string[]): Promise<string | undefined> {
   }
 }
 
-export async function gatherEnvironment(root: string): Promise<EnvironmentInfo> {
-  const openTabs = vscode.window.tabGroups.all
-    .flatMap((group) => group.tabs)
-    .flatMap((tab) => (tab.input instanceof vscode.TabInputText && tab.input.uri.scheme === 'file' ? [tab.input.uri] : []))
-    .map((uri) => vscode.workspace.asRelativePath(uri, false));
+/**
+ * What is going on around the agent: the files the user has open, the git state, current problems.
+ *
+ * Both host-supplied parts are optional. A host with no editor has no open tabs, and only an
+ * editor has diagnostics for free, so elsewhere they come from a type-checker or not at all.
+ */
+export async function gatherEnvironment(
+  root: string,
+  host: { openTabs?: () => string[]; diagnostics?: DiagnosticsPort } = {},
+): Promise<EnvironmentInfo> {
+  const openTabs = host.openTabs?.() ?? [];
 
   const [branch, diffStat, diagnostics] = await Promise.all([
     git(root, ['branch', '--show-current']),
     git(root, ['diff', '--stat']),
-    createDiagnosticsReader(root)().catch(() => undefined),
+    host.diagnostics?.().catch(() => undefined),
   ]);
 
   return {

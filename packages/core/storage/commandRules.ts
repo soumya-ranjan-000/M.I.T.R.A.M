@@ -1,5 +1,5 @@
-import type * as vscode from 'vscode';
-import type { CommandRule } from '@mitram/core/safety/commandPolicy';
+import type { CommandRule } from '../safety/commandPolicy';
+import type { KeyValuePort } from '../ports';
 
 const KEY = 'mitram.allowedCommands';
 
@@ -18,19 +18,19 @@ const same = (a: CommandRule, b: CommandRule) => a.command === b.command && a.an
  * repository can never ship rules of its own.
  */
 export class CommandRuleStore {
-  constructor(private readonly state: Pick<vscode.Memento, 'get' | 'update'>) {}
+  constructor(private readonly state: KeyValuePort) {}
 
   list(): CommandRule[] {
-    const saved = this.state.get<unknown>(KEY, []);
+    const saved = this.state.get<unknown>(KEY);
     return Array.isArray(saved) ? saved.filter(isRule).map(({ command, anyArgs }) => ({ command, anyArgs })) : [];
   }
 
   async add(rule: CommandRule): Promise<void> {
     const rules = this.list();
-    if (!rules.some((r) => same(r, rule))) await this.state.update(KEY, [...rules, rule]);
+    if (!rules.some((r) => same(r, rule))) await this.state.set(KEY, [...rules, rule]);
   }
 
   async remove(rule: CommandRule): Promise<void> {
-    await this.state.update(KEY, this.list().filter((r) => !same(r, rule)));
+    await this.state.set(KEY, this.list().filter((r) => !same(r, rule)));
   }
 }

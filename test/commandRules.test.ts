@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CommandRuleStore } from '../src/storage/commandRules';
-
-function fakeState(initial: Record<string, unknown> = {}) {
-  const data = { ...initial };
-  return {
-    get: <T>(key: string, fallback?: T) => (key in data ? data[key] : fallback) as T,
-    update: async (key: string, value: unknown) => {
-      data[key] = value;
-    },
-  };
-}
+import { CommandRuleStore } from '@mitram/core/storage/commandRules';
+import { fakeKeyValue as fakeState } from './fakes/ports';
 
 const npmTest = { command: 'npm test', anyArgs: true };
 const exactScript = { command: 'npm test | tail -5', anyArgs: false };

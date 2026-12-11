@@ -6,10 +6,10 @@ import * as vscode from 'vscode';
 import { AgentEvent, ApprovalRequest, FileChange, runAgent } from '@mitram/core/agent/AgentLoop';
 import { emptyBoard } from '@mitram/core/agent/board';
 import { formatEnvironment } from '@mitram/core/agent/environment';
-import { gatherEnvironment } from '../agent/gatherEnvironment';
+import { gatherEnvironment } from '@mitram/core/agent/gatherEnvironment';
 import { loadProjectInstructions } from '@mitram/core/agent/projectInstructions';
 import { buildUserContent } from '@mitram/core/agent/ContextBuilder';
-import { gatherContext } from '../agent/gatherContext';
+import { gatherContext } from '@mitram/core/agent/gatherContext';
 import { Retrieval, Retriever } from '@mitram/core/agent/retrieve';
 import { resolveInWorkspace } from '@mitram/core/safety/workspaceGuard';
 import { pruneAttachments } from '@mitram/core/agent/attachments';
@@ -20,10 +20,11 @@ import { Slots, createSubagentRunner } from '@mitram/core/agent/subagents';
 import { AnthropicProvider } from '@mitram/core/providers/AnthropicProvider';
 import { OpenAIProvider, openAIEndpointProblem, usesOpenAI } from '@mitram/core/providers/OpenAIProvider';
 import { ChatMessage, ModelProvider, describeError } from '@mitram/core/providers/ModelProvider';
-import { CommandRuleStore } from '../storage/commandRules';
-import { SecretStore } from '../storage/secrets';
+import { CommandRuleStore } from '@mitram/core/storage/commandRules';
+import { SecretStore } from '@mitram/core/storage/secrets';
 import { Session, SessionStore, newSession, titleFrom } from '@mitram/core/storage/sessions';
-import { readSettings } from '../storage/settings';
+import { readSettings } from '@mitram/core/storage/settings';
+import type { ActiveEditorContext, ConfigPort } from '@mitram/core/ports';
 import { Checkpoint, withCheckpoint } from '@mitram/core/safety/checkpoints';
 import { ChatChangeStore } from '@mitram/core/safety/chatChanges';
 import { isAutoApproved } from '@mitram/core/safety/approvalPolicy';
@@ -36,15 +37,15 @@ import {
   suggestCommandRule,
 } from '@mitram/core/safety/commandPolicy';
 import { Logger } from '@mitram/core/logging';
-import { Notifier } from '../notifications/Notifier';
+import { Notifier } from '@mitram/core/notifications/Notifier';
 import { VoiceSession, startVoiceSession } from '@mitram/core/voice/voiceServer';
 import { endpointProblem, transcribe } from '@mitram/core/voice/transcribe';
 import { appWindowArgs, findAppBrowser } from '@mitram/core/voice/appWindow';
-import { McpConfigStore, McpServerEntry } from '../mcp/McpConfigStore';
+import { McpConfigStore, McpServerEntry } from '@mitram/core/mcp/McpConfigStore';
 import { McpManager } from '@mitram/core/mcp/McpManager';
 import { normalizeDirectory } from '@mitram/core/mcp/paths';
 import { MCP_PRESETS, McpPreset, PresetField, buildEntry, hasDesktopDisplay } from '@mitram/core/mcp/presets';
-import { McpTrustStore } from '../storage/mcpTrust';
+import { McpTrustStore } from '@mitram/core/storage/mcpTrust';
 import { isMcpToolName } from '@mitram/core/mcp/naming';
 import { mcpDestructiveReason } from '@mitram/core/safety/mcpDestructive';
 import { createRegistry } from '@mitram/core/tools';
@@ -189,7 +190,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** Run state of each chat that has run in this window, by session id. */
   private readonly runs = new Map<string, ChatRun>();
   /** Runs working at once across chats; more wait their turn. */
-  private readonly runSlots = new Slots(() => readSettings().maxConcurrentRuns);
+  private readonly runSlots = new Slots(() => readSettings(this.config).maxConcurrentRuns);
   private tasksTimer?: NodeJS.Timeout;
   /** Commands the agent left running: dev servers, watchers. Killed when the extension stops. */
   private readonly processes = new ProcessManager();
@@ -216,10 +217,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private pendingDelta?: { session: Session; type: 'streamDelta' | 'thinkingDelta'; text: string; at?: number };
   private deltaTimer?: NodeJS.Timeout;
   private readonly notifier = new Notifier({
-    mode: () => readSettings().notifications,
+    mode: () => readSettings(this.config).notifications,
     viewVisible: () => !!this.view?.visible,
     openChat: () => this.focus(),
-    log: (message) => this.logger.info(message),
+    log: (message: string) => this.logger.info(message),
+    windowFocused: () => vscode.window.state.focused,
+    // A desktop notification would fire on the local machine, not the remote one being worked on.
+    remote: () => !!vscode.env.remoteName,
+    showInApp: (kind, text, action, open) => {
+      const show = kind === 'error' || kind === 'approval' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+      void Promise.resolve(show(text, action)).then((choice) => {
+        if (choice === action) open();
+      });
+    },
   });
 
   constructor(
@@ -231,6 +241,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly state: vscode.Memento,
     private readonly commandRules: CommandRuleStore,
     private readonly logger: Logger,
+    private readonly config: ConfigPort,
     subscriptions: vscode.Disposable[],
     private readonly mcp?: McpManager,
     private readonly mcpConfig?: McpConfigStore,
@@ -696,7 +707,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         void vscode.commands.executeCommand('workbench.action.openSettings', 'mitram');
         break;
       case 'setApiKey':
-        void vscode.commands.executeCommand(usesOpenAI(readSettings(), this.activeModel()) ? 'mitram.setOpenAIApiKey' : 'mitram.setApiKey');
+        void vscode.commands.executeCommand(usesOpenAI(readSettings(this.config), this.activeModel()) ? 'mitram.setOpenAIApiKey' : 'mitram.setApiKey');
         break;
       case 'setAgenticMode':
         // User settings only: the setting is ignored anywhere a repository could set it.
@@ -835,7 +846,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     await this.loaded;
     // Build the code index while the user types, so the first message doesn't wait for it.
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (root && readSettings().retrieveContext) void this.retriever.warm(root);
+    if (root && readSettings(this.config).retrieveContext) void this.retriever.warm(root);
     // The view is rebuilt each time it is shown again, so everything is sent afresh.
     this.showSession();
     this.postContextInfo();
@@ -861,7 +872,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private postDisplaySettings(): void {
-    const settings = readSettings();
+    const settings = readSettings(this.config);
     this.post({
       type: 'displaySettings',
       collapseToolCalls: settings.collapseToolCalls,
@@ -998,7 +1009,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /** The model in use: the one picked in the UI, else the `mitram.model` setting. */
   private activeModel(): string {
-    return this.state.get<string>(MODEL_KEY) || readSettings().model;
+    return this.state.get<string>(MODEL_KEY) || readSettings(this.config).model;
   }
 
   private postModel(): void {
@@ -1006,7 +1017,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async pickModel(): Promise<void> {
-    const settings = readSettings();
+    const settings = readSettings(this.config);
     const current = this.activeModel();
     const names = [...new Set([current, settings.model, ...settings.models, ...settings.openai.models].filter(Boolean))];
     const items: vscode.QuickPickItem[] = [
@@ -1092,7 +1103,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // Typed instead of answering a prompt: the waiting call is declined, and the message says what to do.
     this.resolvePending(chat, 'reject');
     this.recordUserMessage(session, run);
-    const parts = await gatherContext({ includeActive: run.includeActive, editor: this.lastEditor, mentions: run.mentions });
+    const parts = await gatherContext({
+      includeActive: run.includeActive,
+      active: toActiveContext(this.lastEditor),
+      mentions: run.mentions,
+      root: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+    });
     const shown: Run = { ...run, shown: true };
     const content = buildUserContent(run.text, parts, '', run.images, run.files);
     if (chat.abort === active && !active?.signal.aborted) {
@@ -1145,7 +1161,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private async run(session: Session, run: Run, isRetry: boolean): Promise<void> {
     const chat = this.chatRun(session);
-    const settings = readSettings();
+    const settings = readSettings(this.config);
     const model = this.activeModel();
     const openai = usesOpenAI(settings, model);
     const apiKey = openai ? await this.secrets.getOpenAIKey() : await this.secrets.getApiKey();
@@ -1196,8 +1212,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const registryPromise = rootForEnv ? createRegistry(this.mcp) : undefined;
     const instructionsPromise = rootForEnv ? loadProjectInstructions(rootForEnv) : undefined;
     const [parts, envInfo] = await Promise.all([
-      gatherContext({ includeActive: run.includeActive, editor: this.lastEditor, mentions: run.mentions }),
-      settings.includeEnvironment && rootForEnv ? gatherEnvironment(rootForEnv) : undefined,
+      gatherContext({ includeActive: run.includeActive, active: toActiveContext(this.lastEditor), mentions: run.mentions, root: rootForEnv }),
+      settings.includeEnvironment && rootForEnv
+        ? gatherEnvironment(rootForEnv, { openTabs: openTabPaths, diagnostics: createDiagnosticsReader(rootForEnv) })
+        : undefined,
     ]);
 
     // A run cut off mid-call (by a reload, or a command that would not stop) leaves calls unanswered,
@@ -1270,8 +1288,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           autoApproveMcpReads: settings.autoApproveMcpReads,
           mcpReadOnlyTools: this.mcp?.readOnlyToolNames(),
           // Read on every call, so switching it on or off applies to a run already going.
-          agenticMode: readSettings().agenticMode,
-          autoApproveAll: readSettings().autoApproveAll,
+          agenticMode: readSettings(this.config).agenticMode,
+          autoApproveAll: readSettings(this.config).autoApproveAll,
         },
         chat.alwaysAllowed,
       );
@@ -1556,7 +1574,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.emit(session, { type: 'toolAllowRule', id, label: describeRule(rule), usesShell: hasShellSyntax(rule.command), parentId });
     }
     // Agentic mode let every other MCP call through: say why this one still asks.
-    if (isMcpToolName(name) && readSettings().agenticMode) {
+    if (isMcpToolName(name) && readSettings(this.config).agenticMode) {
       const reason = mcpDestructiveReason(name, request.input, this.mcp?.readOnlyToolNames());
       if (reason) this.emit(session, { type: 'toolWarning', id, text: `Agentic mode still asks for this call: ${reason}.`, parentId });
     }
@@ -1735,7 +1753,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    */
   private async startVoice(): Promise<void> {
     this.voice?.cancel();
-    const { voice } = readSettings();
+    const { voice } = readSettings(this.config);
     const language = voice.language;
     const configured = voice.endpoint ? endpointProblem(voice.endpoint) === null : false;
 
@@ -2222,6 +2240,33 @@ function isDirectory(dir: string): boolean {
 
 function pickEditor(editor: vscode.TextEditor | undefined): vscode.TextEditor | undefined {
   return editor && editor.document.uri.scheme === 'file' ? editor : undefined;
+}
+
+/**
+ * An editor as core sees it: a workspace-relative path, the text, and the selection if there is
+ * one. Lines are 1-based here, because that is what the model is shown.
+ */
+function toActiveContext(editor: vscode.TextEditor | undefined): ActiveEditorContext | undefined {
+  if (!editor) return undefined;
+  const path = vscode.workspace.asRelativePath(editor.document.uri, false);
+  if (editor.selection.isEmpty) return { path, text: editor.document.getText() };
+  return {
+    path,
+    text: editor.document.getText(),
+    selection: {
+      startLine: editor.selection.start.line + 1,
+      endLine: editor.selection.end.line + 1,
+      text: editor.document.getText(editor.selection),
+    },
+  };
+}
+
+/** The files the user has open, workspace-relative, for the environment block. */
+function openTabPaths(): string[] {
+  return vscode.window.tabGroups.all
+    .flatMap((group) => group.tabs)
+    .flatMap((tab) => (tab.input instanceof vscode.TabInputText && tab.input.uri.scheme === 'file' ? [tab.input.uri] : []))
+    .map((uri) => vscode.workspace.asRelativePath(uri, false));
 }
 
 /** A saved rule on one line, short enough for a notification or a list. */

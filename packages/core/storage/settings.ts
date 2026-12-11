@@ -1,7 +1,7 @@
-import * as vscode from 'vscode';
-import { McpServerConfig, parseServers } from '@mitram/core/mcp/config';
-import { NotifyMode, parseMode } from '@mitram/core/notifications/policy';
-import { DEFAULT_AZURE_API_VERSION } from '@mitram/core/providers/OpenAIProvider';
+import { McpServerConfig, parseServers } from '../mcp/config';
+import { NotifyMode, parseMode } from '../notifications/policy';
+import type { ConfigPort } from '../ports';
+import { DEFAULT_AZURE_API_VERSION } from '../providers/OpenAIProvider';
 
 export interface MitramSettings {
   endpoint: string;
@@ -45,8 +45,13 @@ export interface MitramSettings {
   mcpToolLimit: number;
 }
 
-export function readSettings(): MitramSettings {
-  const cfg = vscode.workspace.getConfiguration('mitram');
+/**
+ * Read every setting, fresh.
+ *
+ * Call this each time rather than caching the result: a run picks up a setting changed while it
+ * is working, which several call sites rely on.
+ */
+export function readSettings(cfg: ConfigPort): MitramSettings {
   return {
     endpoint: cfg.get<string>('endpoint', '').trim(),
     model: cfg.get<string>('model', 'claude-opus-5-5').trim(),
@@ -88,18 +93,18 @@ export function readSettings(): MitramSettings {
 }
 
 /** The MCP part of the settings: validated servers plus the reasons any entry was rejected. */
-function readMcp(cfg: vscode.WorkspaceConfiguration) {
-  // Only the user-level value counts: a repository must never be able to start a process.
-  const raw = cfg.inspect<unknown>('mcpServers');
-  const { servers, problems } = parseServers(raw?.globalValue ?? raw?.defaultValue, process.env);
+function readMcp(cfg: ConfigPort) {
+  // Only the user's own value counts: a repository must never be able to start a process.
+  const { servers, problems } = parseServers(cfg.getUser<unknown>('mcpServers', {}), process.env);
   return {
     mcpServers: servers,
     mcpProblems: problems,
     blockedMcpTools: cfg.get<string[]>('blockedMcpTools', []),
     autoApproveMcpReads: cfg.get<boolean>('autoApproveMcpReads', false),
-    // A repository's settings must not be able to turn approvals off.
-    agenticMode: cfg.inspect<boolean>('agenticMode')?.globalValue === true,
-    autoApproveAll: cfg.inspect<boolean>('autoApproveAll')?.globalValue === true,
+    // A repository's settings must not be able to turn approvals off, so these two are read from
+    // the user scope and must be exactly true: anything else, including a project value, is off.
+    agenticMode: cfg.getUser<boolean>('agenticMode', false) === true,
+    autoApproveAll: cfg.getUser<boolean>('autoApproveAll', false) === true,
     mcpToolLimit: Math.min(200, Math.max(1, Math.floor(cfg.get<number>('mcpToolLimit', 60)))),
   };
 }

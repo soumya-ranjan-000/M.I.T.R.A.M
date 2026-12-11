@@ -241,14 +241,31 @@ Two deviations from the original design, both deliberate:
 plus the 4 new boundary tests); `npm run build` produces both bundles; `vsce package` produces an
 11-file, 516 KB `.vsix` with `packages/core/**` excluded and `packages/ui/dist` included.
 
-**Phase 10B: ports**
+**Phase 10B: ports** — **done**
 
-- [ ] **10.6** Define `SecretsPort`, `ConfigPort`, `KeyValuePort`, `PathsPort`, `PromptsPort`, `SystemPort`, `EditorPort`, `DiagnosticsPort` in `packages/core/ports/`.
-- [ ] **10.7** `SecretStore`, `CommandRuleStore`, `McpTrustStore` take ports instead of `vscode.SecretStorage` / `Pick<vscode.Memento>`.
-- [ ] **10.8** `readSettings(config)` — preserving two behaviours exactly: re-read on every call so changes apply mid-run, and `mcpServers`/`agenticMode`/`autoApproveAll` from the **user scope only**.
-- [ ] **10.9** `McpConfigStore` over `ConfigPort`; `Notifier` gains `windowFocused()`/`remote()`; `gatherContext` takes an `ActiveEditorContext` struct; `gatherEnvironment` takes an injected `openTabs`.
-- [ ] **10.10** VS Code implementations in `packages/vscode/src/ports/` — thin wrappers around today's calls.
-- [ ] **10.11** In-memory fakes for every port in `test/fakes/`; they are what make 10C testable.
+- [x] **10.6** Defined `SecretsPort`, `ConfigPort`, `KeyValuePort`, `PathsPort`, `PromptsPort`, `SystemPort`, `EditorPort`, `DiagnosticsPort` in `packages/core/ports/`, plus a `HostPorts` bag. Every `EditorPort` method is optional, so a host without an editor implements none of them.
+- [x] **10.7** `SecretStore`, `CommandRuleStore`, `McpTrustStore` moved into `packages/core/storage/` and now take ports. `SecretStorage`→`SecretsPort` is a `Thenable`→`Promise` adapter; `Pick<Memento>`→`KeyValuePort` is `update`→`set`, where `set(key, undefined)` deletes exactly as `Memento` does.
+- [x] **10.8** `readSettings(config)`, with both behaviours preserved and now tested: re-read on every call so a change applies mid-run, and `mcpServers`/`agenticMode`/`autoApproveAll` from the **user scope only**.
+- [x] **10.9** `McpConfigStore` over `ConfigPort` (reads `getUser`, writes `update`, which is always user scope); `Notifier` gained `windowFocused()`, `remote()` and `showInApp()`; `gatherContext` takes an `ActiveEditorContext` and the root instead of a `vscode.TextEditor`; `gatherEnvironment` takes injected `openTabs` and `diagnostics`.
+- [x] **10.10** VS Code implementations in `src/ports/vscodePorts.ts`: `createSecretsPort`, `createKeyValuePort`, `createConfigPort`, `createPathsPort`. The paths port reproduces the existing storage layout exactly, so no one's chat history moves.
+- [x] **10.11** In-memory fakes for every port in `test/fakes/ports.ts`, including a two-scope `fakeConfig` and a scripted `fakePrompts` that records what the user was asked.
+
+**The payoff, in tests.** Three modules needed a running VS Code before this phase and so had no
+coverage at all. They now take fakes, and have **30 new tests**: `McpConfigStore` (9, including
+that a project cannot declare a server), `Notifier` (11, covering presence, deduplication and the
+remote case), `gatherContext` (10, including that a mention cannot escape the workspace). With the
+13 added for `readSettings`, Phase 10B added **43 tests**: 982 in 53 files, up from 939 in 49.
+
+One deviation, deliberate: **`PromptsPort`, `SystemPort` and `EditorPort` have no VS Code
+implementation yet.** Their only consumers are the `showQuickPick`/`showInputBox`/`showMessage`
+call sites inside `ChatViewProvider`, which Phase 10C extracts. Writing the adapters before that
+split would be dead code with nothing to hold it honest. The interfaces and their fakes exist, so
+10C can move those flows straight onto them.
+
+**Verified:** `tsc --noEmit` clean for root, core and ui; 982 tests in 53 files pass; `npm run
+build` produces both bundles; `vsce ls` unchanged at 9 files. `src/` is down from 12 files
+importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vscodeHost.ts`,
+`webview/ChatViewProvider.ts`, `webview/ProposalContentProvider.ts`.
 
 **Phase 10C: split `ChatViewProvider.ts`** (2,238 lines → ≈1,450 core + ≈790 host)
 

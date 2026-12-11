@@ -1,4 +1,4 @@
-import type * as vscode from 'vscode';
+import type { KeyValuePort } from '../ports';
 
 const KEY = 'mitram.mcpTrusted';
 
@@ -9,7 +9,7 @@ const KEY = 'mitram.mcpTrusted';
  * never in .vscode/settings.json, which a cloned repository could ship pre-approved.
  */
 export class McpTrustStore {
-  constructor(private readonly state: Pick<vscode.Memento, 'get' | 'update'>) {}
+  constructor(private readonly state: KeyValuePort) {}
 
   /** undefined means the user has not been asked yet. */
   get(): boolean | undefined {
@@ -18,11 +18,11 @@ export class McpTrustStore {
   }
 
   async set(trusted: boolean): Promise<void> {
-    await this.state.update(KEY, trusted);
+    await this.state.set(KEY, trusted);
   }
 
   /** Forgets the answer, so the next run asks again. */
   async clear(): Promise<void> {
-    await this.state.update(KEY, undefined);
+    await this.state.set(KEY, undefined);
   }
 }

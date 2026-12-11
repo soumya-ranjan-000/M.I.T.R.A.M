@@ -2,24 +2,27 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { INSTRUCTIONS_FILE, INSTRUCTIONS_TEMPLATE } from '@mitram/core/agent/projectInstructions';
 import { Logger, buildDiagnostics } from '@mitram/core/logging';
-import { McpConfigStore } from './mcp/McpConfigStore';
+import { McpConfigStore } from '@mitram/core/mcp/McpConfigStore';
 import { McpManager } from '@mitram/core/mcp/McpManager';
 import { McpServerConfig, describeServer } from '@mitram/core/mcp/config';
 import { compileAnchoredPatterns } from '@mitram/core/safety/commandPolicy';
-import { CommandRuleStore } from './storage/commandRules';
-import { McpTrustStore } from './storage/mcpTrust';
-import { SecretStore } from './storage/secrets';
-import { readSettings } from './storage/settings';
+import { CommandRuleStore } from '@mitram/core/storage/commandRules';
+import { McpTrustStore } from '@mitram/core/storage/mcpTrust';
+import { SecretStore } from '@mitram/core/storage/secrets';
+import { readSettings } from '@mitram/core/storage/settings';
 import { SessionStore } from '@mitram/core/storage/sessions';
 import { ChatChangeStore } from '@mitram/core/safety/chatChanges';
 import { ChatViewProvider } from './webview/ChatViewProvider';
 import { ProposalContentProvider } from './webview/ProposalContentProvider';
+import { createConfigPort, createKeyValuePort, createPathsPort, createSecretsPort } from './ports/vscodePorts';
 
 export function activate(context: vscode.ExtensionContext): void {
-  const secrets = new SecretStore(context.secrets);
-  // Chats belong to a project: storageUri is unique per workspace, so two windows never share history.
-  // With no folder open there is no storageUri, so those chats get their own bucket.
-  const storageDir = context.storageUri?.fsPath ?? path.join(context.globalStorageUri.fsPath, 'no-workspace');
+  // Settings are read through this on every call, so a change applies to a run already working.
+  const config = createConfigPort();
+  const secrets = new SecretStore(createSecretsPort(context.secrets));
+  // Chats belong to a project: the paths port keeps each workspace's storage separate.
+  const paths = createPathsPort(context);
+  const storageDir = paths.projectStorageDir();
   const sessions = new SessionStore(storageDir);
   // What files held before a chat changed them, next to the chats themselves.
   const chatChanges = new ChatChangeStore(path.join(storageDir, 'changes'));
@@ -27,19 +30,19 @@ export function activate(context: vscode.ExtensionContext): void {
   const logger = new Logger(output);
   const proposals = new ProposalContentProvider();
   // "Always allow" command rules are per project, like chats.
-  const commandRules = new CommandRuleStore(context.workspaceState);
+  const commandRules = new CommandRuleStore(createKeyValuePort(context.workspaceState));
   // Running an MCP server means running a program, so trust is per project too.
-  const mcpTrust = new McpTrustStore(context.workspaceState);
-  const mcpConfig = new McpConfigStore();
+  const mcpTrust = new McpTrustStore(createKeyValuePort(context.workspaceState));
+  const mcpConfig = new McpConfigStore(config);
   // Declared before the manager because its onChange closes over it, and assigned just below.
   // The optional call matters: a status change during construction would otherwise be a
   // temporal dead zone error, which activation reports as the whole extension failing to load.
   let chat: ChatViewProvider | undefined;
   const mcp = new McpManager({
-    servers: () => readSettings().mcpServers,
+    servers: () => readSettings(config).mcpServers,
     getApiKey: (id) => Promise.resolve(secrets.getMcpKey(id)),
-    blocked: () => compileAnchoredPatterns(readSettings().blockedMcpTools),
-    toolLimit: () => readSettings().mcpToolLimit,
+    blocked: () => compileAnchoredPatterns(readSettings(config).blockedMcpTools),
+    toolLimit: () => readSettings(config).mcpToolLimit,
     oauth: {
       store: (id) => ({
         load: () => Promise.resolve(secrets.getMcpOAuth(id)),
@@ -56,7 +59,7 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     // Shared by every window, which each claim their own numbered profile in it, so two windows can
     // drive a browser at once. Global rather than per project, so sign-ins carry across projects.
-    browserProfilesDir: path.join(context.globalStorageUri.fsPath, 'browser-profiles'),
+    browserProfilesDir: path.join(paths.globalStorageDir(), 'browser-profiles'),
     confirmTrust: (servers) => confirmMcpTrust(servers, mcpTrust, logger),
     log: (message) => logger.info(message),
     onChange: () => chat?.refreshMcpPanel(),
@@ -70,6 +73,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context.globalState,
     commandRules,
     logger,
+    config,
     context.subscriptions,
     mcp,
     mcpConfig,
@@ -80,7 +84,7 @@ export function activate(context: vscode.ExtensionContext): void {
     output,
     vscode.commands.registerCommand('mitram.showLogs', () => output.show()),
     vscode.commands.registerCommand('mitram.copyDiagnostics', async () => {
-      const s = readSettings();
+      const s = readSettings(config);
       const text = buildDiagnostics({
         extensionVersion: String(context.extension.packageJSON.version),
         vscodeVersion: vscode.version,

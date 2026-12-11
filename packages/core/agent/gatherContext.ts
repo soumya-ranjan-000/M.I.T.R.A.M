@@ -1,32 +1,38 @@
 import * as fs from 'node:fs/promises';
-import * as vscode from 'vscode';
-import { resolveInWorkspace } from '@mitram/core/safety/workspaceGuard';
-import { ContextPart, truncate } from '@mitram/core/agent/ContextBuilder';
+import { resolveInWorkspace } from '../safety/workspaceGuard';
+import { ContextPart, truncate } from './ContextBuilder';
+import type { ActiveEditorContext } from '../ports';
 
 const MAX_FILE_CHARS = 60_000;
 
+/**
+ * The file parts of a message: what the user is looking at, plus anything they @-mentioned.
+ *
+ * `active` is what the host says is in front of the user, already resolved to a
+ * workspace-relative path; a host with no editor passes undefined and only mentions are read.
+ */
 export async function gatherContext(options: {
   includeActive: boolean;
-  editor: vscode.TextEditor | undefined;
+  active: ActiveEditorContext | undefined;
   mentions: string[];
+  root: string | undefined;
 }): Promise<ContextPart[]> {
   const parts: ContextPart[] = [];
   const seen = new Set<string>();
-  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const { root, active } = options;
 
-  const { editor } = options;
-  if (options.includeActive && editor) {
-    const relPath = vscode.workspace.asRelativePath(editor.document.uri, false);
-    if (!editor.selection.isEmpty) {
+  if (options.includeActive && active) {
+    const relPath = active.path;
+    if (active.selection) {
       parts.push({
         kind: 'selection',
         path: relPath,
-        startLine: editor.selection.start.line + 1,
-        endLine: editor.selection.end.line + 1,
-        text: editor.document.getText(editor.selection),
+        startLine: active.selection.startLine,
+        endLine: active.selection.endLine,
+        text: active.selection.text,
       });
     } else {
-      const { text, truncated } = truncate(editor.document.getText(), MAX_FILE_CHARS);
+      const { text, truncated } = truncate(active.text, MAX_FILE_CHARS);
       parts.push({ kind: 'file', path: relPath, text, truncated });
     }
     seen.add(relPath);

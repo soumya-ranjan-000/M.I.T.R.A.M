@@ -101,7 +101,7 @@ export const requests: RetrievalRequest[] = [
     id: 'api-key-in-logs',
     text: 'Make sure the API key can never appear in the logs',
     kind: 'natural',
-    gold: ['packages/core/logging.ts', 'src/storage/secrets.ts'],
+    gold: ['packages/core/logging.ts', 'packages/core/storage/secrets.ts'],
   },
   {
     id: 'instructions-github-folder',

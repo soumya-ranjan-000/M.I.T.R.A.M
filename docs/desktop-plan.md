@@ -1,18 +1,27 @@
 # One core, many hosts — desktop app plan
 
-> **Status: Phase 10A is built; 10B onwards is still a plan.** Phase 10 in `PLAN.md` tracks the
-> steps. What exists today: `packages/core` (60 files, host-independent) and `packages/ui`
-> (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a `@mitram/core/*`
-> alias. Two deviations from the design below, both deliberate:
+> **Status: Phases 10A and 10B are built; 10C onwards is still a plan.** Phase 10 in `PLAN.md`
+> tracks the steps. What exists today: `packages/core` (69 files, host-independent) and
+> `packages/ui` (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a
+> `@mitram/core/*` alias; the eight ports in `packages/core/ports/`, their VS Code
+> implementations in `src/ports/vscodePorts.ts`, and in-memory fakes in `test/fakes/ports.ts`.
+> `src/` is down from 12 files importing `vscode` to 5. Three deviations from the design below,
+> all deliberate:
 >
 > - **The extension stays at the repo root for now.** `packages/vscode/` is deferred: moving the
 >   manifest, `media/` and `dist/` is the part that can break `vsce` packaging, and it buys
->   nothing until a second host exists. The 12 vscode-coupled files are still in `src/`.
+>   nothing until a second host exists. The VS Code port implementations therefore live in
+>   `src/ports/` rather than `packages/vscode/src/ports/`.
 > - **The core boundary is enforced by a test, not by `tsconfig`.** `"types": ["node"]` only
 >   governs _automatic_ `@types` inclusion; an explicit `import … from 'vscode'` still resolves
 >   through `node_modules/@types/vscode`, and remapping `paths` does not block it either
 >   (TypeScript falls back to normal resolution). `test/coreBoundary.test.ts` checks the rule over
 >   the source, which is also the only way to cover esbuild and Vite — they ignore `tsconfig`.
+> - **`PromptsPort`, `SystemPort` and `EditorPort` have no VS Code implementation yet.** Their
+>   only consumers are the `showQuickPick`/`showInputBox`/`showMessage` call sites inside
+>   `ChatViewProvider`, which Phase 10C extracts. Writing the adapters first would be dead code
+>   with nothing to hold it honest. The interfaces and their fakes exist, so 10C can move those
+>   flows straight onto them.
 
 ## Scope
 
@@ -281,16 +290,26 @@ before, plus the 4 new boundary tests); `npm run build` produces both bundles; `
 produces an 11-file, 516 KB `.vsix` with `packages/core/**` excluded and `packages/ui/dist`
 included. `packages/core` contains no `vscode` import, now checked by a test rather than by eye.
 
-### Phase 10B: ports
+### Phase 10B: ports — **done**
 
-- [ ] **10.6** Define the eight interfaces in `packages/core/ports/`.
-- [ ] **10.7** `SecretStore`, `CommandRuleStore`, `McpTrustStore` take ports instead of `vscode.SecretStorage` / `Pick<vscode.Memento>`. These are mechanical — the two Memento stores already only use `import type`.
-- [ ] **10.8** `readSettings()` takes a `ConfigPort`. Preserve two behaviours exactly: it is **re-read on every call** (~25 call sites) so changes apply mid-run, and `mcpServers`/`agenticMode`/`autoApproveAll` come from the **user scope only** (`settings.ts:92-102`).
-- [ ] **10.9** `McpConfigStore` takes a `ConfigPort`; `Notifier` gains `windowFocused()`/`remote()` in `NotifierDeps`; `gatherContext` takes `ActiveEditorContext` instead of `vscode.TextEditor`; `gatherEnvironment` takes an injected `openTabs`.
-- [ ] **10.10** Write the VS Code implementations in `packages/vscode/src/ports/` — thin wrappers around the calls that exist today.
-- [ ] **10.11** Add fake in-memory implementations of every port in `test/fakes/`. These are what make the next phase testable at all.
+- [x] **10.6** The eight interfaces in `packages/core/ports/`, plus a `HostPorts` bag. Every `EditorPort` method is optional, so a host with no editor implements none of them.
+- [x] **10.7** `SecretStore`, `CommandRuleStore`, `McpTrustStore` moved into `packages/core/storage/` and take ports. As predicted, mechanical: `SecretStorage`→`SecretsPort` is a `Thenable`→`Promise` adapter, and `Pick<Memento>`→`KeyValuePort` is `update`→`set`, where `set(key, undefined)` deletes exactly as `Memento` does.
+- [x] **10.8** `readSettings(config)`, with both behaviours preserved and now covered by tests rather than by comments: re-read on every call, and the three protected keys from the user scope only.
+- [x] **10.9** `McpConfigStore` over `ConfigPort` (reads `getUser`, writes `update`, which is always user scope); `Notifier` gained `windowFocused()`, `remote()` and `showInApp()`; `gatherContext` takes an `ActiveEditorContext` and the root; `gatherEnvironment` takes injected `openTabs` and `diagnostics`.
+- [x] **10.10** VS Code implementations in `src/ports/vscodePorts.ts` (not `packages/vscode/` — see the status note at the top): `createSecretsPort`, `createKeyValuePort`, `createConfigPort`, `createPathsPort`. The paths port reproduces the existing storage layout exactly; changing it would strand users' chats.
+- [x] **10.11** Fakes for every port in `test/fakes/ports.ts`, including a two-scope `fakeConfig` and a scripted `fakePrompts` that records what the user was asked and honours the flow's own validation.
 
-**Done when:** the only vscode imports left outside `packages/vscode/` are zero, the extension is unchanged in behaviour, and every port has a fake.
+**The payoff, measured.** Three modules needed a running VS Code before this phase and so had no
+coverage at all. They now take fakes: `McpConfigStore` (9 tests, including that a project cannot
+declare a server), `Notifier` (11, covering presence, deduplication and the remote case),
+`gatherContext` (10, including that a mention cannot escape the workspace). With 13 for
+`readSettings`, Phase 10B added **43 tests** — 982 in 53 files, up from 939 in 49.
+
+**Done, verified:** `tsc --noEmit` clean for root, core and ui; 982 tests pass; `npm run build`
+produces both bundles; `vsce ls` unchanged at 9 files. The extension behaves as before. `src/` is
+down from 12 files importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`,
+`tools/vscodeHost.ts`, `webview/ChatViewProvider.ts`, `webview/ProposalContentProvider.ts` — and
+three of those five are what Phase 10C and the deferred `packages/vscode/` move deal with.
 
 ### Phase 10C: split `ChatViewProvider.ts`
 

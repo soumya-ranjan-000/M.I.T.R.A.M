@@ -1,4 +1,4 @@
-import * as vscode from 'vscode';
+import type { SecretsPort } from '../ports';
 
 const API_KEY = 'mitram.apiKey';
 const VOICE_KEY = 'mitram.voiceApiKey';
@@ -10,69 +10,69 @@ const OAUTH_PREFIX = 'mitram.mcpOAuth.';
 const mcpKey = (serverId: string) => `${MCP_PREFIX}${serverId}`;
 
 export class SecretStore {
-  constructor(private readonly secrets: vscode.SecretStorage) {}
+  constructor(private readonly secrets: SecretsPort) {}
 
-  getApiKey(): Thenable<string | undefined> {
+  getApiKey(): Promise<string | undefined> {
     return this.secrets.get(API_KEY);
   }
 
-  setApiKey(key: string): Thenable<void> {
+  setApiKey(key: string): Promise<void> {
     return this.secrets.store(API_KEY, key);
   }
 
-  clearApiKey(): Thenable<void> {
+  clearApiKey(): Promise<void> {
     return this.secrets.delete(API_KEY);
   }
 
   /** The key for `mitram.openai.endpoint`. */
-  getOpenAIKey(): Thenable<string | undefined> {
+  getOpenAIKey(): Promise<string | undefined> {
     return this.secrets.get(OPENAI_KEY);
   }
 
-  setOpenAIKey(key: string): Thenable<void> {
+  setOpenAIKey(key: string): Promise<void> {
     return this.secrets.store(OPENAI_KEY, key);
   }
 
-  clearOpenAIKey(): Thenable<void> {
+  clearOpenAIKey(): Promise<void> {
     return this.secrets.delete(OPENAI_KEY);
   }
 
   /** The key for the speech-to-text endpoint, when it needs one. */
-  getVoiceKey(): Thenable<string | undefined> {
+  getVoiceKey(): Promise<string | undefined> {
     return this.secrets.get(VOICE_KEY);
   }
 
-  setVoiceKey(key: string): Thenable<void> {
+  setVoiceKey(key: string): Promise<void> {
     return this.secrets.store(VOICE_KEY, key);
   }
 
-  clearVoiceKey(): Thenable<void> {
+  clearVoiceKey(): Promise<void> {
     return this.secrets.delete(VOICE_KEY);
   }
 
   /** The API key for one MCP server, or undefined if none has been set. */
-  getMcpKey(serverId: string): Thenable<string | undefined> {
+  getMcpKey(serverId: string): Promise<string | undefined> {
     return this.secrets.get(mcpKey(serverId));
   }
 
-  setMcpKey(serverId: string, key: string): Thenable<void> {
+  setMcpKey(serverId: string, key: string): Promise<void> {
     return this.secrets.store(mcpKey(serverId), key);
   }
 
-  clearMcpKey(serverId: string): Thenable<void> {
+  clearMcpKey(serverId: string): Promise<void> {
     return this.secrets.delete(mcpKey(serverId));
   }
 
   /** An MCP server's OAuth credentials (client registration and tokens), as one JSON string. */
-  getMcpOAuth(serverId: string): Thenable<string | undefined> {
+  getMcpOAuth(serverId: string): Promise<string | undefined> {
     return this.secrets.get(`${OAUTH_PREFIX}${serverId}`);
   }
 
-  setMcpOAuth(serverId: string, json: string): Thenable<void> {
+  setMcpOAuth(serverId: string, json: string): Promise<void> {
     return this.secrets.store(`${OAUTH_PREFIX}${serverId}`, json);
   }
 
-  clearMcpOAuth(serverId: string): Thenable<void> {
+  clearMcpOAuth(serverId: string): Promise<void> {
     return this.secrets.delete(`${OAUTH_PREFIX}${serverId}`);
   }
 

@@ -1,7 +1,6 @@
-import * as vscode from 'vscode';
-import { McpServerConfig, McpServerEntry, parseServers } from '@mitram/core/mcp/config';
+import { McpServerConfig, McpServerEntry, parseServers } from './config';
+import type { ConfigPort } from '../ports';
 
-const SECTION = 'mitram';
 const KEY = 'mcpServers';
 
 export type { McpServerEntry };
@@ -14,10 +13,11 @@ export type { McpServerEntry };
  * API keys never pass through this store; they live in `SecretStore`.
  */
 export class McpConfigStore {
+  constructor(private readonly config: ConfigPort) {}
+
   /** The raw map as the user wrote it, straight from user settings. */
   private raw(): Record<string, McpServerEntry> {
-    const inspected = vscode.workspace.getConfiguration(SECTION).inspect<Record<string, McpServerEntry>>(KEY);
-    return { ...(inspected?.globalValue ?? {}) };
+    return { ...this.config.getUser<Record<string, McpServerEntry>>(KEY, {}) };
   }
 
   /** The validated servers, plus the reasons any entry was rejected. */
@@ -40,7 +40,8 @@ export class McpConfigStore {
   }
 
   private async write(servers: Record<string, McpServerEntry>): Promise<void> {
-    await vscode.workspace.getConfiguration(SECTION).update(KEY, servers, vscode.ConfigurationTarget.Global);
+    // The port always writes the user scope, which is the invariant this store depends on.
+    await this.config.update(KEY, servers);
   }
 
   async add(id: string, entry: McpServerEntry): Promise<void> {
