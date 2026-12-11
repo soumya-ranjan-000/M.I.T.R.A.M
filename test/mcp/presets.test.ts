@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseServers } from '../../src/mcp/config';
-import { MCP_PRESETS, buildEntry, findPreset, hasDesktopDisplay } from '../../src/mcp/presets';
+import { parseServers } from '@mitram/core/mcp/config';
+import { MCP_PRESETS, buildEntry, findPreset, hasDesktopDisplay } from '@mitram/core/mcp/presets';
 
 describe('the preset catalogue', () => {
   it('offers the servers the user asked for', () => {

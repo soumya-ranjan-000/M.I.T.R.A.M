@@ -1,11 +1,11 @@
 import * as os from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ProcessManager, type ProcessEvent } from '../src/tools/processes';
-import { createDefaultRegistry } from '../src/tools';
-import type { ProcessPort, ToolContext } from '../src/tools/Tool';
-import { nodeFilePort } from '../src/tools/NodeFilePort';
-import { isAutoApproved } from '../src/safety/approvalPolicy';
-import { RunTracker } from '../src/agent/runTracker';
+import { ProcessManager, type ProcessEvent } from '@mitram/core/tools/processes';
+import { createDefaultRegistry } from '@mitram/core/tools';
+import type { ProcessPort, ToolContext } from '@mitram/core/tools/Tool';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
+import { isAutoApproved } from '@mitram/core/safety/approvalPolicy';
+import { RunTracker } from '@mitram/core/agent/runTracker';
 
 const cwd = os.tmpdir();
 let manager: ProcessManager;

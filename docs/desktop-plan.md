@@ -1,0 +1,394 @@
+# One core, many hosts — desktop app plan
+
+> **Status: Phase 10A is built; 10B onwards is still a plan.** Phase 10 in `PLAN.md` tracks the
+> steps. What exists today: `packages/core` (60 files, host-independent) and `packages/ui`
+> (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a `@mitram/core/*`
+> alias. Two deviations from the design below, both deliberate:
+>
+> - **The extension stays at the repo root for now.** `packages/vscode/` is deferred: moving the
+>   manifest, `media/` and `dist/` is the part that can break `vsce` packaging, and it buys
+>   nothing until a second host exists. The 12 vscode-coupled files are still in `src/`.
+> - **The core boundary is enforced by a test, not by `tsconfig`.** `"types": ["node"]` only
+>   governs _automatic_ `@types` inclusion; an explicit `import … from 'vscode'` still resolves
+>   through `node_modules/@types/vscode`, and remapping `paths` does not block it either
+>   (TypeScript falls back to normal resolution). `test/coreBoundary.test.ts` checks the rule over
+>   the source, which is also the only way to cover esbuild and Vite — they ignore `tsconfig`.
+
+## Scope
+
+Today M.I.T.R.A.M is a VS Code extension: the agent loop, tools and MCP client run in the
+extension host, and a React chat runs in a webview. This plan splits the project into a
+**host-independent core** plus **thin hosts**, and adds the first new host: an **Electron desktop
+app** — a local developer tool, bring-your-own API key, no accounts and no cloud.
+
+The point of the split is not the desktop app by itself. It is that every capability built from
+now on (better retrieval, new tools, new MCP transports, a stronger approval model) lands in one
+place and every host gets it. A web client and a mobile client come later, on the same core,
+through a local agent server.
+
+Out of scope for this plan, listed under [Later](#later): the web client, the mobile client,
+accounts/sync, and anything SaaS-shaped.
+
+## Why it fits cleanly
+
+The core is already much closer to editor-independent than it looks. Of 72 files under `src/`,
+only **12 import `vscode`**:
+
+```
+src/extension.ts                    src/storage/commandRules.ts   (import type only)
+src/webview/ChatViewProvider.ts     src/storage/mcpTrust.ts       (import type only)
+src/webview/ProposalContentProvider.ts
+src/tools/vscodeHost.ts             src/storage/secrets.ts
+src/agent/gatherContext.ts          src/storage/settings.ts
+src/agent/gatherEnvironment.ts      src/mcp/McpConfigStore.ts
+src/notifications/Notifier.ts
+```
+
+Everything else — `AgentLoop`, every tool, every provider, the whole MCP client, all of `safety/`,
+all of `voice/`, `SessionStore`, the display logic in `src/webview/` — is plain TypeScript over
+Node. The seams that matter already exist:
+
+| Seam                            | Where                             | What it already proves                                                                    |
+| ------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------- |
+| `FilePort`                      | `src/tools/Tool.ts:6`             | Two implementations already ship: `vscodeHost.ts:9` and `NodeFilePort.ts`                 |
+| `ProcessPort`                   | `src/tools/Tool.ts:14`            | Background processes never touch the editor                                               |
+| `diagnostics?`                  | `src/tools/Tool.ts:42`            | Optional — `getDiagnostics.ts:17` already degrades to "not available in this environment" |
+| `BoardAccess`, `SubagentRunner` | `src/tools/Tool.ts:31,74`         | The loop depends on interfaces, not hosts                                                 |
+| `LogSink`                       | `src/logging.ts:6`                | The output channel is injected                                                            |
+| `NotifierDeps`                  | `src/notifications/Notifier.ts:6` | Notification policy is already pure (`policy.ts`)                                         |
+| Message protocol                | `src/webview/protocol.ts:1-2`     | Documented as free of vscode/node imports, imported by both sides                         |
+| UI transport                    | `webview-ui/src/vscode.ts`        | **18 lines**, the only `acquireVsCodeApi` call in the UI                                  |
+
+So this is a **move-and-inject** job, not a rewrite. The risky part is `ChatViewProvider.ts`
+(2,238 lines), which mixes host-neutral orchestration with VS Code plumbing. Splitting it is the
+bulk of the work and is tackled on its own in [Phase 10C](#phase-10c-split-chatviewproviderts).
+
+## Design decisions
+
+1. **One repo, npm workspaces.** Not a monorepo tool (no Nx/Turbo/Lerna). The repo already uses
+   two `npm install` roots (`npm run install:all`); workspaces replace that with one. Packages are
+   consumed as TypeScript source through project references, not as published artefacts — nothing
+   is published to npm.
+2. **Core is Node, and stays Node.** It spawns shells (`runCommand.ts:76`, `processes.ts:101`),
+   kills process groups by negative pid (`processes.ts:219`), binds loopback HTTP servers
+   (`voiceServer.ts:191`, `oauth.ts:256`), reads files, inflates zips (`fileReaders.ts:2`) and
+   shells out to `git`. Making core run in a browser would gut it. A browser client therefore
+   talks to a **local agent server** over WebSocket (Phase 11), it does not import core.
+3. **Hosts own all UI affordances; core owns all decisions.** Core decides _that_ an approval is
+   needed, _which_ question the MCP wizard asks next, _what_ the before/after of a diff is. The
+   host decides whether that is a `QuickPick`, an Electron dialog or a panel in the webview.
+4. **Ports are small and explicit.** One interface per capability (secrets, config, key-value,
+   paths, prompts, system, editor), each a handful of methods, each with a Node/Electron
+   implementation and a VS Code implementation. No god-object "HostApi".
+5. **The security invariants survive the move, in core.** They are currently enforced by VS Code
+   mechanics and must become explicit contracts (see [Security](#security-invariants-to-preserve)).
+6. **Electron, not Tauri.** Core is Node/TypeScript, MCP stdio servers are Node processes,
+   Playwright is Node. Tauri would force all of it into a sidecar process anyway, which gives up
+   the only thing Tauri buys (binary size) while adding an IPC boundary.
+7. **The extension keeps working at every step.** Each phase ends with `npm run typecheck`,
+   `npm test` and a working `.vsix`. No long-lived refactor branch.
+8. **The UI is shared, the theme is shimmed.** `webview-ui/` has no `@vscode/webview-ui-toolkit`,
+   no codicons (all ~30 icons are inline SVG in `Icon.tsx`) and no webview state API. It uses
+   **69 distinct `--vscode-*` CSS variables**; the desktop host supplies them from a shim
+   stylesheet rather than the UI being restyled.
+
+## Target folder structure
+
+```
+M.I.T.R.A.M/
+├── package.json                 # workspaces root: scripts only, no code
+├── packages/
+│   ├── core/                    # NO vscode, NO electron, NO DOM. Node + TypeScript.
+│   │   ├── agent/               # AgentLoop, context, retrieval, board, subagents, prompts
+│   │   ├── providers/           # Anthropic, OpenAI, ModelProvider
+│   │   ├── tools/               # Tool, registry, every tool, NodeFilePort, processes
+│   │   ├── mcp/                 # client, manager, presets, oauth, naming, config
+│   │   ├── safety/              # approvalPolicy, commandPolicy, workspaceGuard, checkpoints
+│   │   ├── voice/               # loopback voice server (unchanged)
+│   │   ├── storage/             # sessions, commandRules, mcpTrust, secrets (over ports)
+│   │   ├── session/             # ← NEW: ChatSession — the orchestration lifted out of
+│   │   │                        #   ChatViewProvider (runs, queueing, approvals, MCP flow)
+│   │   ├── ports/               # ← NEW: Secrets, Config, KeyValue, Paths, Prompts,
+│   │   │                        #   System, Editor, Diagnostics interfaces
+│   │   └── protocol/            # protocol.ts, displayReducer, steps, activity, slashCommands
+│   │
+│   ├── ui/                      # ← was webview-ui/. React, DOM. No vscode, no node.
+│   │   ├── src/transport.ts     #   injected: postMessage | Electron IPC | WebSocket
+│   │   └── src/theme/           #   vscode.css (passthrough) + standalone.css (shim)
+│   │
+│   ├── vscode/                  # the extension: manifest, activate(), VS Code port impls
+│   │   └── src/ports/           #   VsCodeSecrets, VsCodeConfig, VsCodePrompts, editor, diff
+│   │
+│   └── desktop/                 # ← NEW: Electron
+│       ├── main/                #   window, menus, IPC bridge, Node port impls, project picker
+│       └── preload/             #   contextBridge: the only surface the renderer sees
+│
+├── docs/   test/   scripts/     # unchanged, test/ gains per-package subfolders
+```
+
+Later (Phase 11+), without moving anything already placed: `packages/agent-server/` (core behind a
+WebSocket), `packages/web/`, `packages/mobile/`.
+
+### What goes where
+
+| Today                                                                             | Goes to                                      | Note                                                           |
+| --------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------- |
+| `src/agent/*` (12 of 14 files)                                                    | `core/agent/`                                | unchanged                                                      |
+| `src/agent/gatherContext.ts`                                                      | `core/agent/`                                | `vscode.TextEditor` param → plain `ActiveEditorContext` struct |
+| `src/agent/gatherEnvironment.ts`                                                  | `core/agent/`                                | `openTabs` becomes an injected `() => string[]`                |
+| `src/providers/*`, `src/safety/*`, `src/voice/*`                                  | `core/`                                      | unchanged, zero edits                                          |
+| `src/mcp/*` (11 of 12)                                                            | `core/mcp/`                                  | unchanged                                                      |
+| `src/mcp/McpConfigStore.ts`                                                       | `core/mcp/`                                  | `getConfiguration` → `ConfigPort`                              |
+| `src/tools/*` (17 of 18)                                                          | `core/tools/`                                | unchanged                                                      |
+| `src/tools/vscodeHost.ts`                                                         | `packages/vscode/`                           | editor-only by design; desktop uses `NodeFilePort`             |
+| `src/storage/sessions.ts`                                                         | `core/storage/`                              | already pure; needs a directory path                           |
+| `src/storage/{commandRules,mcpTrust}.ts`                                          | `core/storage/`                              | `Pick<vscode.Memento>` → `KeyValuePort`                        |
+| `src/storage/secrets.ts`                                                          | `core/storage/`                              | `vscode.SecretStorage` → `SecretsPort` (same 3 methods)        |
+| `src/storage/settings.ts`                                                         | `core/storage/`                              | `getConfiguration` → `ConfigPort`; defaults/clamping stay      |
+| `src/notifications/*`                                                             | `core/notifications/`                        | `window.state.focused` → `NotifierDeps`                        |
+| `src/webview/{protocol,displayReducer,steps,activity,changeLog,slashCommands}.ts` | `core/protocol/`                             | **pure and already tested**                                    |
+| `src/webview/ChatViewProvider.ts`                                                 | split ≈ `core/session/` + `packages/vscode/` | ~1,450 neutral / ~790 host                                     |
+| `src/webview/ProposalContentProvider.ts`                                          | `packages/vscode/`                           | the `before/after` store moves to core                         |
+| `src/extension.ts`                                                                | `packages/vscode/`                           | activation wiring, stays                                       |
+| `webview-ui/**`                                                                   | `packages/ui/`                               | path move + transport injection                                |
+
+Note: **`src/webview/protocol.ts` is a core module living under a host-named directory.** It is
+imported by `AgentLoop.ts:5`, `Tool.ts:2`, `sessions.ts:5`, `subagents.ts:4`, `board.ts:1`,
+`attachments.ts:2`, `ContextBuilder.ts:2`, `fileReaders.ts:3`, `runTracker.ts:1`,
+`delegateTask.ts:1`, and reached by relative path from `webview-ui/tsconfig.json:12`. It must move
+first or `core` ends up depending on a directory called `webview`.
+
+## The ports
+
+Eight interfaces, defined in `core/ports/`. Each has a VS Code implementation (mostly already
+written, inline in today's code) and a Node/Electron implementation (new).
+
+```ts
+// core/ports/index.ts — shape, not final code
+
+/** API keys and OAuth blobs. Exactly today's SecretStorage surface. */
+export interface SecretsPort {
+  get(key: string): Promise<string | undefined>;
+  store(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+/**
+ * Settings, with the two scopes the security model depends on.
+ * `user` = this machine's own config. `project` = config shipped with the folder.
+ * Three keys read `user` ONLY, on purpose: mcpServers, agenticMode, autoApproveAll.
+ */
+export interface ConfigPort {
+  get<T>(key: string, fallback: T): T; // effective value (project overrides user)
+  getUser<T>(key: string, fallback: T): T; // user scope only
+  update(key: string, value: unknown): Promise<void>; // always writes user scope
+  onChange(listener: () => void): Disposable;
+}
+
+/** Small persisted state. Two instances: one per project, one global. */
+export interface KeyValuePort {
+  get<T>(key: string): T | undefined;
+  set(key: string, value: unknown): Promise<void>; // undefined deletes
+}
+
+/** Where chat history, per-chat change backups and browser profiles live. */
+export interface PathsPort {
+  projectStorageDir(): string; // per workspace folder; must NOT collide across projects
+  globalStorageDir(): string;
+  workspaceRoot(): string | undefined;
+}
+
+/** Native questions. An API key must never be typed into the renderer. */
+export interface PromptsPort {
+  pick(items: PickItem[], opts: PickOptions): Promise<PickItem | undefined>;
+  input(opts: InputOptions): Promise<string | undefined>;
+  confirm(message: string, confirmLabel: string): Promise<boolean>;
+  message(
+    kind: "info" | "warn" | "error",
+    text: string,
+    ...actions: string[]
+  ): Promise<string | undefined>;
+  openFiles(opts: OpenOptions): Promise<string[] | undefined>;
+}
+
+/** OS-level odds and ends. */
+export interface SystemPort {
+  copyText(text: string): Promise<void>;
+  openExternal(url: string): Promise<void>;
+  trash(absPath: string): Promise<void>;
+  isWindowFocused(): boolean;
+  version(): string;
+}
+
+/** Everything that only exists when there is an editor. All of it optional. */
+export interface EditorPort {
+  activeContext?(): ActiveEditorContext | undefined;
+  openTabs?(): string[];
+  openFile?(abs: string, line?: number): Promise<void>;
+  insertAtCursor?(text: string): Promise<boolean>;
+  showDiff?(
+    title: string,
+    before: string,
+    after: string,
+    path: string,
+  ): Promise<void>;
+}
+
+/** Already optional on ToolContext (Tool.ts:42). Desktop can ship none at first. */
+export type DiagnosticsPort = (relPath?: string) => Promise<string>;
+```
+
+`FilePort` and `ProcessPort` stay where they are in `core/tools/Tool.ts` — they are already ports.
+
+### How each host fills them
+
+| Port              | VS Code                                                                              | Electron desktop                                                                                                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SecretsPort`     | `context.secrets`                                                                    | `safeStorage.encryptString` + a file under `app.getPath('userData')`; fall back to a plaintext file with a loud warning where `safeStorage.isEncryptionAvailable()` is false (common on bare Linux) |
+| `ConfigPort`      | `workspace.getConfiguration('mitram')` + `inspect()`                                 | `settings.json` in `userData` (user scope) + optional `.mitram/settings.json` in the project (project scope, **never** consulted for the three protected keys)                                      |
+| `KeyValuePort`    | `workspaceState` / `globalState`                                                     | `state.json` in the project storage dir / in `userData`                                                                                                                                             |
+| `PathsPort`       | `storageUri ?? globalStorageUri/no-workspace`                                        | `userData/projects/<sha256(realpath)>/` + the folder's own path for display                                                                                                                         |
+| `PromptsPort`     | `showQuickPick`/`showInputBox`/`showWarningMessage`/`showOpenDialog`                 | a renderer modal over IPC for picks/confirms; **native `dialog`** for file open; a dedicated always-on-top window for API keys                                                                      |
+| `SystemPort`      | `env.clipboard`, `env.openExternal`, `fs.delete({useTrash})`, `window.state.focused` | `clipboard`, `shell.openExternal`, `shell.trashItem`, `BrowserWindow.isFocused()`                                                                                                                   |
+| `EditorPort`      | full                                                                                 | mostly absent; `openFile` → `shell.openPath`, `showDiff` → in-app diff panel, `insertAtCursor` → not offered                                                                                        |
+| `DiagnosticsPort` | `languages.getDiagnostics()`                                                         | none in 10E; later a `tsc --noEmit` / `eslint --format json` runner                                                                                                                                 |
+| `FilePort`        | `createVscodeFilePort()` (sees unsaved buffers, undoable)                            | `NodeFilePort` (already exists)                                                                                                                                                                     |
+
+## Phases
+
+Each phase is independently shippable and ends green. Phases 10A–10D touch **no behaviour** — they
+are pure moves and extractions, and the diff should be dominated by import paths.
+
+### Phase 10A: workspaces + core package (no logic changes) — **done**
+
+- [x] **10.0** _(added during the work)_ Fix the one layering violation, found before any move: `mcp/presets.ts` (core) imported `McpServerEntry` from `McpConfigStore.ts` (vscode-coupled). The type moved to `mcp/config.ts`, already documented as vscode-free, and is re-exported from the store so no other file changed.
+- [x] **10.1** Root converted to npm workspaces: `packages/core`, `packages/ui`. `install:all` is now a plain `npm install` and the nested `webview-ui` lockfile is gone. `packages/vscode` deferred — see the status note at the top.
+- [x] **10.2** Moved `src/webview/{protocol,displayReducer,steps,activity,changeLog,slashCommands}.ts` → `packages/core/protocol/` **first**. `protocol.ts` became `protocol/index.ts`, so the import reads `@mitram/core/protocol`. The existing tests for those five modules passed untouched.
+- [x] **10.3** Moved the other 54 vscode-free files (`agent/` ×14, `tools/` ×14, `mcp/` ×9, `safety/` ×6, `voice/` ×4, `providers/` ×3, `notifications/` ×2, `storage/sessions.ts`, `logging.ts`) into `packages/core/`. 60 in total, every one by `git mv`, with the layout inside core preserved so sibling imports stayed relative and unchanged.
+- [x] **10.4** Moved `webview-ui/` → `packages/ui/`, renamed to `@mitram/ui`. Vite's fixed asset names kept; the extension's `distUri` now points at `packages/ui/dist`.
+- [x] **10.5** Cross-package imports go through a `@mitram/core/*` alias declared once in `tsconfig.base.json` and mirrored in `vitest.config.ts`, `packages/ui/vite.config.ts` and `esbuild.js`, each of which resolves modules itself. `vitest.config.ts` coverage simplified to `packages/core/**`. Note for TypeScript 7: `baseUrl` is gone, so `paths` targets must be relative (`./packages/core/*`) and resolve against the file declaring them.
+- [x] **10.5a** _(added)_ `test/coreBoundary.test.ts`: core imports no `vscode`, core never reaches into a host, hosts import core only by the alias. Four tests, including one that fails if the file walk matches nothing, so the suite cannot pass vacuously.
+
+**How the imports were rewritten.** `scripts/rewrite-core-imports.mjs`, a one-shot codemod driven by
+**git's own rename map** (`git diff --cached -M --name-status`) rather than by pattern-matching:
+each relative specifier is resolved to a concrete file, looked up in the move map, and rewritten
+only if that file actually moved. Anything it cannot resolve is reported, never guessed — which is
+how the 36 "unresolved" specifiers were quickly confirmed to be code snippets stored as strings in
+`test/evals/tasks.ts`, not real imports. 203 specifiers across 77 files.
+
+**Done, verified:** `tsc --noEmit` clean for root, core and ui; **939 tests in 49 files pass** (935
+before, plus the 4 new boundary tests); `npm run build` produces both bundles; `vsce package`
+produces an 11-file, 516 KB `.vsix` with `packages/core/**` excluded and `packages/ui/dist`
+included. `packages/core` contains no `vscode` import, now checked by a test rather than by eye.
+
+### Phase 10B: ports
+
+- [ ] **10.6** Define the eight interfaces in `packages/core/ports/`.
+- [ ] **10.7** `SecretStore`, `CommandRuleStore`, `McpTrustStore` take ports instead of `vscode.SecretStorage` / `Pick<vscode.Memento>`. These are mechanical — the two Memento stores already only use `import type`.
+- [ ] **10.8** `readSettings()` takes a `ConfigPort`. Preserve two behaviours exactly: it is **re-read on every call** (~25 call sites) so changes apply mid-run, and `mcpServers`/`agenticMode`/`autoApproveAll` come from the **user scope only** (`settings.ts:92-102`).
+- [ ] **10.9** `McpConfigStore` takes a `ConfigPort`; `Notifier` gains `windowFocused()`/`remote()` in `NotifierDeps`; `gatherContext` takes `ActiveEditorContext` instead of `vscode.TextEditor`; `gatherEnvironment` takes an injected `openTabs`.
+- [ ] **10.10** Write the VS Code implementations in `packages/vscode/src/ports/` — thin wrappers around the calls that exist today.
+- [ ] **10.11** Add fake in-memory implementations of every port in `test/fakes/`. These are what make the next phase testable at all.
+
+**Done when:** the only vscode imports left outside `packages/vscode/` are zero, the extension is unchanged in behaviour, and every port has a fake.
+
+### Phase 10C: split `ChatViewProvider.ts`
+
+The big one. 2,238 lines → roughly 1,450 lines of `core/session/ChatSession.ts` and friends, plus
+~790 lines of VS Code plumbing staying behind. Move one responsibility at a time, keeping the file
+compiling after each.
+
+Moves to core:
+
+- [ ] **10.12** Run-state model (`Run`, `ChatRun`, `mergeRuns`, `newChatRun`, lines 75–155) and stream-delta batching (621–649). Zero vscode today.
+- [ ] **10.13** Session lifecycle: init, recover-interrupted, new/switch/delete, active id, autosave (564–591, 826–895, 942–968, 1443–1458).
+- [ ] **10.14** Run queueing and steering (`startRun`, `canSteer`, `steer`, `takeSteering`, `takeLeftover`, `Slots`, 1053–1133). **Write tests before moving this** — it is the subtlest concurrency logic in the project and has none today.
+- [ ] **10.15** The agent run itself (1146–1441): provider choice, key fetch, registry + MCP assembly, retrieval, system prompt, checkpoint, subagent runner, error and pause handling.
+- [ ] **10.16** Approvals (1547–1616), command-rule storage, checkpoints/undo (2063–2099), whole-chat changes and revert (1818–1930), background-process panel state (1932–1983), task list (915–940), model selection state (999–1041), attachment assembly (1619–1667), `@`-mention search (2124–2141, `workspace.findFiles` → the existing `walkFiles` in `tools/walk.ts`).
+- [ ] **10.17** The MCP add-server **flow** as a step machine driven by `PromptsPort` (286–542): which question comes next, validation, `freeId`, `buildEntry`. The questions stay native in both hosts, so the key never reaches the renderer.
+- [ ] **10.18** Diff **data**: computing before/after from `tool.propose`, `ChangeLog` and `chatChanges.original` moves to core; rendering stays in the host (`EditorPort.showDiff`).
+
+Stays in `packages/vscode/`: webview hosting + CSP/nonce HTML, the `showQuickPick`/`showInputBox`
+call sites behind `PromptsPort`, `vscode.diff` + `ProposalContentProvider`, active-editor tracking,
+the `Pseudoterminal` mirror (1985–2031), open-file/insert-code, and the settings/save listeners.
+
+**Done when:** `ChatViewProvider.ts` is under ~800 lines and consists of port implementations and
+message forwarding; `ChatSession` is driven end-to-end in tests with fake ports and a fake
+provider; the extension behaves identically.
+
+### Phase 10D: UI transport + theme
+
+- [ ] **10.19** Replace `ui/src/vscode.ts` with `createTransport()` returning `{post, subscribe}`, provided via React context. Three implementations: `webview` (today's `acquireVsCodeApi`), `electron` (`contextBridge` IPC), `websocket` (Phase 11). The 55 `postToHost` call sites become one hook. Keep the `requestAnimationFrame` batching at `App.tsx:118-130` — it is why a fast stream costs one render.
+- [ ] **10.20** Extract the host-event state machine from `App.tsx:115-245` into a `useChatSession(transport)` hook, and the composer's pure input logic (mentions, slash dispatch, attachment limits) into testable modules. This is what a future mobile client reuses; it is also just better code.
+- [ ] **10.21** Introduce `ui/src/theme/standalone.css`: `:root` definitions for the 69 `--vscode-*` variables in light and dark, plus the `body.vscode-high-contrast` classes `styles.css:500` keys off. The webview build keeps using VS Code's own variables. (Rename to `--app-*` with a passthrough shim only if it stays cheap — it is cosmetic.)
+- [ ] **10.22** Capability flags in the protocol: the UI must hide "Insert at cursor", "Open in editor" and "Open in terminal" when the host does not offer them, rather than sending a message nobody handles. One `capabilities` message at `ready`.
+
+**Done when:** the same UI bundle runs in the webview as today, and renders correctly in a plain browser with the shim stylesheet, with editor-only affordances hidden.
+
+### Phase 10E: the Electron app
+
+- [ ] **10.23** `packages/desktop/`: Electron + `electron-builder`, a main process, a strict preload (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`), and a renderer loading `packages/ui`. CSP as strict as the webview's.
+- [ ] **10.24** Project picker: open a folder, a recents list, one window per project. This is `PathsPort.projectStorageDir()` in practice — storage keyed by the folder's real path so two projects never share chat history.
+- [ ] **10.25** Node implementations of all eight ports (table above). `NodeFilePort` is reused as-is.
+- [ ] **10.26** IPC bridge: `HostToWebview`/`WebviewToHost` over `ipcMain`/`ipcRenderer`, validated with the existing `isWebviewToHost` (`protocol.ts:413`). Never expose `ipcRenderer` itself to the renderer.
+- [ ] **10.27** Replacements for the editor-only features: an in-app diff panel (side-by-side, reusing the before/after data from 10.18), xterm.js for background process output (fed by the same `ProcessManager` events the pseudoterminal uses at `ChatViewProvider.ts:2003-2026`), `shell.openPath` for "open file", and no `insertAtCursor`.
+- [ ] **10.28** Voice gets _simpler_: the renderer can call `getUserMedia` directly, so the loopback-server dance (`src/voice/voiceServer.ts`, which exists only because a webview has no microphone) is bypassed on desktop. Keep the server for the extension.
+- [ ] **10.29** Menus, keyboard shortcuts that do not fight app accelerators, single-instance lock, auto-update deferred, and a signed/notarised build later. `npm run dev:desktop` and `npm run package:desktop` for macOS/Windows/Linux.
+- [ ] **10.30** Docs: a desktop section in `README.md`, a CHANGELOG entry, and a note in `docs/RELEASING.md` covering the second artefact.
+
+**Done when:** you can open a folder in the desktop app, chat, have the agent read and edit files,
+run commands with approvals, use an MCP server (Playwright included) and undo a whole chat — all
+with no VS Code installed.
+
+## Security invariants to preserve
+
+These are enforced today by how VS Code works. After the move they are core's responsibility and
+each needs a test:
+
+1. **MCP server definitions are user-scope only** (`settings.ts:92-94`, `McpConfigStore.ts:29`). A
+   cloned repo must never be able to make the agent spawn a process. Desktop: `.mitram/settings.json`
+   in a project is read for ordinary settings and **ignored** for `mcpServers`.
+2. **`agenticMode` and `autoApproveAll` are user-scope only** (`settings.ts:101-102`). Same reason.
+3. **Command allow-rules and MCP trust are host state, never project files**
+   (`commandRules.ts:15`, `mcpTrust.ts:5`). Desktop keeps them in `userData`, keyed by project —
+   not in the project folder, where they could be committed or shipped.
+4. **API keys never traverse the renderer** (`ChatViewProvider.ts:297-304`). `PromptsPort.input`
+   must be a native window on desktop, not a webview modal.
+5. **Path containment**: `resolveInWorkspace` (`workspaceGuard.ts:14`) assumes exactly one root.
+   The desktop window model (one project per window) matches that; do not loosen it.
+6. **Renderer isolation**: `contextIsolation` on, `nodeIntegration` off, preload exposes only
+   `{post, subscribe}`, and every inbound message is validated with `isWebviewToHost`.
+
+## Risks and how they are handled
+
+| Risk                                          | Handling                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The `ChatViewProvider` split stalls half-done | 10C moves one responsibility per step, each compiling and shipping. No refactor branch.                                                                                                                                                                                                                                                                                 |
+| Import churn hides a real change              | 10A–10B are mechanical; review by `git diff --stat` and the rule that no test file changes except for import paths.                                                                                                                                                                                                                                                     |
+| Run queueing/steering breaks silently         | 10.14 writes tests **before** the move; this logic has none today.                                                                                                                                                                                                                                                                                                      |
+| `process.env` differs in a GUI-launched app   | A GUI launch has no shell PATH (nvm, pyenv, homebrew break). Desktop must resolve the login shell's environment at startup, and the health check must report the PATH it is using. Known Electron trap.                                                                                                                                                                 |
+| One process, several projects                 | Module-level singletons assume one agent per process: `heldHere` (`browserProfile.ts:90`), `thinkingRejected` (`AnthropicProvider.ts:89`), `tokenCache` (`attachments.ts:77`), and `ProcessManager`'s `p1, p2…` ids. **One window = one project = one renderer, and one agent context per window.** Do not run two projects in one main process without auditing these. |
+| Browser-profile slot locking                  | `browserProfile.ts:97-130` claims numbered slots with a pid lock assuming "one VS Code window = one slot". Desktop windows must claim slots the same way or two apps will fight over a Chromium profile.                                                                                                                                                                |
+| Secrets on Linux without a keyring            | `safeStorage.isEncryptionAvailable()` is false on plenty of Linux setups. Warn loudly and store plaintext in `userData` with 0600, or refuse and require an env var. Document it.                                                                                                                                                                                       |
+| Scope creep into SaaS                         | This plan is explicitly a local BYO-key dev tool. Accounts, sync and cloud runs are a different plan.                                                                                                                                                                                                                                                                   |
+| Two artefacts to release                      | `docs/RELEASING.md` gets a desktop section; the extension release process does not change.                                                                                                                                                                                                                                                                              |
+
+## Later
+
+Nothing below is in Phase 10, and none of it requires moving anything this plan places.
+
+- **Phase 11 — `packages/agent-server/`**: core behind a local WebSocket speaking the same
+  `HostToWebview`/`WebviewToHost` protocol, with auth on the loopback socket. This is the single
+  piece that unlocks both of the next two.
+- **Phase 12 — `packages/web/`**: `packages/ui` with the `websocket` transport and the standalone
+  theme, pointed at a local agent server. No file system in the browser — `readFiles` and
+  `attachFileData` go over the socket.
+- **Phase 13 — `packages/mobile/`**: React Native. Reuses ~990 lines of already-pure logic
+  (`protocol`, `displayReducer`, `steps`, `activity`, `slashCommands`, `board`, `markdownChunks`)
+  plus the hooks extracted in 10.20. Views are rewritten; `images.ts` needs a native equivalent
+  producing the same `ImageAttachment` shape. Realistically a monitor-and-approve client for a
+  machine running the agent server, not a place to run a shell.
+- **Desktop diagnostics**: a `DiagnosticsPort` over `tsc --noEmit` / `eslint --format json` /
+  `ruff`, so `get_diagnostics` works outside the editor.
+- **M.I.T.R.A.M as an MCP server** (already noted in `docs/mcp-plan.md`, "Later") — easier once
+  core stands alone.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { emptyBoard } from '../src/agent/board';
-import { RunTracker, isVerificationCommand, normalizeOutput } from '../src/agent/runTracker';
-import type { Board } from '../src/webview/protocol';
+import { emptyBoard } from '@mitram/core/agent/board';
+import { RunTracker, isVerificationCommand, normalizeOutput } from '@mitram/core/agent/runTracker';
+import type { Board } from '@mitram/core/protocol';
 
 const board = (...tasks: [string, Board['tasks'][number]['status']][]): Board => ({
   tasks: tasks.map(([title, status]) => ({ title, status })),

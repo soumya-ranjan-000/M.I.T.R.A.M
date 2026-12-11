@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    // Mirrors "paths" in tsconfig.base.json. Not inherited: this package uses bundler
+    // resolution and DOM types, so it keeps its own config. Keep the alias in step with
+    // the root config and vite.config.ts.
+    "paths": {
+      "@mitram/core/*": ["../core/*"]
+    }
+  },
+  "include": ["src", "vite.config.ts", "../core/protocol", "../core/agent/board.ts"]
+}

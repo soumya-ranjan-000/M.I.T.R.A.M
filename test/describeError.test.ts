@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeError } from '../src/providers/ModelProvider';
+import { describeError } from '@mitram/core/providers/ModelProvider';
 
 describe('describeError', () => {
   it('maps common statuses to actionable messages', () => {

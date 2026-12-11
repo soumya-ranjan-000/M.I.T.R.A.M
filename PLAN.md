@@ -208,6 +208,80 @@ everything the agent changed in one place. Phases run in order; items inside a p
 
 **Done when:** a chat's work reads as replies with one line per batch of steps, a task keeps running while you start another, and every file a chat changed can be reviewed and reverted from one list.
 
+## Phase 10: One core, many hosts
+
+Split the project into a host-independent `core` plus thin hosts, then add the first new host: an
+Electron **desktop app** (a local developer tool, bring-your-own API key, no accounts, no cloud).
+The point is not the app by itself — it is that every capability built from now on lands in one
+place and every host gets it. Full design, folder layout, ports and risks:
+**[`docs/desktop-plan.md`](docs/desktop-plan.md)**.
+
+**Phase 10A: workspaces + core package** (pure moves, no behaviour change) — **done**
+
+- [x] **10.0** _(added)_ Fix the one layering violation found first: `mcp/presets.ts` (core) imported `McpServerEntry` from `McpConfigStore.ts` (vscode-coupled). The type moved to `mcp/config.ts`, which is already documented as vscode-free, and is re-exported from the store so nothing else changed.
+- [x] **10.1** npm workspaces: `packages/{core,ui}`; `install:all` is now a plain `npm install`, and the nested `webview-ui` lockfile is gone.
+- [x] **10.2** Moved `src/webview/{protocol,displayReducer,steps,activity,changeLog,slashCommands}.ts` → `packages/core/protocol/` **first**; `protocol.ts` became `protocol/index.ts`, so hosts import `@mitram/core/protocol`.
+- [x] **10.3** Moved the other 54 vscode-free files (`agent/` ×14, `tools/` ×14, `mcp/` ×9, `safety/` ×6, `voice/` ×4, `providers/` ×3, `notifications/` ×2, `storage/sessions.ts`, `logging.ts`) into `packages/core/`. 60 files in total, all by `git mv`, with the intra-core layout preserved so sibling imports stayed relative.
+- [x] **10.4** Moved `webview-ui/` → `packages/ui/` (`@mitram/ui`), keeping Vite's fixed asset names; the extension's `distUri` now points at `packages/ui/dist`.
+- [x] **10.5** Cross-package imports go through a `@mitram/core/*` alias, declared once in `tsconfig.base.json` and mirrored in `vitest.config.ts`, `packages/ui/vite.config.ts` and `esbuild.js` (each resolves modules itself). `vitest.config.ts` coverage simplified to `packages/core/**`. Imports were rewritten by `scripts/rewrite-core-imports.mjs`, driven by git's rename map rather than guesswork: 203 specifiers across 77 files.
+- [x] **10.5a** _(added)_ `test/coreBoundary.test.ts` enforces the boundary: core imports no `vscode`, core never reaches into a host, and hosts import core only by the alias.
+
+Two deviations from the original design, both deliberate:
+
+- **The extension stays at the repo root this phase.** `packages/vscode/` is deferred: moving the
+  manifest, `media/` and `dist/` is the part that can break `vsce` packaging, and it buys nothing
+  until a second host exists. The 12 vscode-coupled files are still in `src/`.
+- **The core boundary is enforced by a test, not by `tsconfig`.** `"types": ["node"]` only governs
+  _automatic_ `@types` inclusion — an explicit `import … from 'vscode'` still resolves through
+  `node_modules/@types/vscode`, and remapping `paths` does not block it either (TypeScript falls
+  back to normal resolution). A source-level test is also the only check that covers esbuild and
+  Vite, which ignore `tsconfig` entirely.
+
+**Verified:** `tsc --noEmit` clean for root, core and ui; **939 tests in 49 files pass** (935 before,
+plus the 4 new boundary tests); `npm run build` produces both bundles; `vsce package` produces an
+11-file, 516 KB `.vsix` with `packages/core/**` excluded and `packages/ui/dist` included.
+
+**Phase 10B: ports**
+
+- [ ] **10.6** Define `SecretsPort`, `ConfigPort`, `KeyValuePort`, `PathsPort`, `PromptsPort`, `SystemPort`, `EditorPort`, `DiagnosticsPort` in `packages/core/ports/`.
+- [ ] **10.7** `SecretStore`, `CommandRuleStore`, `McpTrustStore` take ports instead of `vscode.SecretStorage` / `Pick<vscode.Memento>`.
+- [ ] **10.8** `readSettings(config)` — preserving two behaviours exactly: re-read on every call so changes apply mid-run, and `mcpServers`/`agenticMode`/`autoApproveAll` from the **user scope only**.
+- [ ] **10.9** `McpConfigStore` over `ConfigPort`; `Notifier` gains `windowFocused()`/`remote()`; `gatherContext` takes an `ActiveEditorContext` struct; `gatherEnvironment` takes an injected `openTabs`.
+- [ ] **10.10** VS Code implementations in `packages/vscode/src/ports/` — thin wrappers around today's calls.
+- [ ] **10.11** In-memory fakes for every port in `test/fakes/`; they are what make 10C testable.
+
+**Phase 10C: split `ChatViewProvider.ts`** (2,238 lines → ≈1,450 core + ≈790 host)
+
+- [ ] **10.12** Run-state model and stream-delta batching.
+- [ ] **10.13** Session lifecycle: init, recover-interrupted, new/switch/delete, active id, autosave.
+- [ ] **10.14** Run queueing and steering. **Tests first** — the subtlest concurrency logic in the project, with none today.
+- [ ] **10.15** The agent run itself: provider choice, key fetch, registry + MCP assembly, retrieval, system prompt, checkpoint, subagent runner, error and pause handling.
+- [ ] **10.16** Approvals, command rules, checkpoints/undo, whole-chat changes, process panel state, task list, model selection, attachments, `@`-mention search (`workspace.findFiles` → the existing `walkFiles`).
+- [ ] **10.17** The MCP add-server **flow** as a step machine over `PromptsPort`; the questions stay native in both hosts so an API key never reaches the renderer.
+- [ ] **10.18** Diff **data** (before/after from `tool.propose`, `ChangeLog`, `chatChanges`) to core; rendering stays in the host.
+
+**Phase 10D: UI transport + theme**
+
+- [ ] **10.19** `createTransport()` returning `{post, subscribe}` via React context: `webview`, `electron`, `websocket`. Keeps today's `requestAnimationFrame` batching.
+- [ ] **10.20** Extract the host-event state machine from `App.tsx` into `useChatSession(transport)`, and the composer's pure input logic into testable modules — the parts a mobile client would reuse.
+- [ ] **10.21** `theme/standalone.css`: the 69 `--vscode-*` variables defined for light, dark and high contrast, so the same bundle renders outside a webview.
+- [ ] **10.22** Capability flags at `ready`: hide "Insert at cursor", "Open in editor" and "Open in terminal" where the host does not offer them.
+
+**Phase 10E: the Electron app**
+
+- [ ] **10.23** `packages/desktop/`: Electron + `electron-builder`, strict preload (`contextIsolation` on, `nodeIntegration` off), renderer loading `packages/ui`.
+- [ ] **10.24** Project picker: open a folder, recents, one window per project; storage keyed by the folder's real path so two projects never share history.
+- [ ] **10.25** Node implementations of all eight ports; `NodeFilePort` reused as-is.
+- [ ] **10.26** IPC bridge for `HostToWebview`/`WebviewToHost`, validated with the existing `isWebviewToHost`.
+- [ ] **10.27** Replacements for editor-only features: an in-app diff panel, xterm.js over the same `ProcessManager` events, `shell.openPath` for "open file", no `insertAtCursor`.
+- [ ] **10.28** Voice gets simpler: the renderer calls `getUserMedia` directly, bypassing the loopback server that exists only because a webview has no microphone.
+- [ ] **10.29** Menus, single-instance lock, `npm run dev:desktop` and `npm run package:desktop` for macOS/Windows/Linux. Signing/notarisation and auto-update deferred.
+- [ ] **10.30** README, CHANGELOG and a `docs/RELEASING.md` section for the second artefact.
+
+**Done when:** you can open a folder in the desktop app, chat, have the agent read and edit files,
+run commands behind approvals, use an MCP server and undo a whole chat — with no VS Code
+installed — and the extension still builds and behaves exactly as it does today from the same core.
+
 ## Post-MVP backlog (don't touch before Phase 5 is done)
 
 - More providers (OpenAI-compatible, Ollama), via `ModelProvider`

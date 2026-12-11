@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Core gets Node types only, so nothing here sees the vscode ambient types.
+    //
+    // This is not a hard guard rail on its own: an explicit `import ... from 'vscode'`
+    // still resolves through node_modules/@types/vscode, which "types" does not govern.
+    // test/coreBoundary.test.ts is what actually enforces the boundary, and it also
+    // covers esbuild and vite, which ignore tsconfig anyway.
+    "types": ["node"],
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["."]
+}

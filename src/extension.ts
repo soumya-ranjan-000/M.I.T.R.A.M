@@ -1,17 +1,17 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { INSTRUCTIONS_FILE, INSTRUCTIONS_TEMPLATE } from './agent/projectInstructions';
-import { Logger, buildDiagnostics } from './logging';
+import { INSTRUCTIONS_FILE, INSTRUCTIONS_TEMPLATE } from '@mitram/core/agent/projectInstructions';
+import { Logger, buildDiagnostics } from '@mitram/core/logging';
 import { McpConfigStore } from './mcp/McpConfigStore';
-import { McpManager } from './mcp/McpManager';
-import { McpServerConfig, describeServer } from './mcp/config';
-import { compileAnchoredPatterns } from './safety/commandPolicy';
+import { McpManager } from '@mitram/core/mcp/McpManager';
+import { McpServerConfig, describeServer } from '@mitram/core/mcp/config';
+import { compileAnchoredPatterns } from '@mitram/core/safety/commandPolicy';
 import { CommandRuleStore } from './storage/commandRules';
 import { McpTrustStore } from './storage/mcpTrust';
 import { SecretStore } from './storage/secrets';
 import { readSettings } from './storage/settings';
-import { SessionStore } from './storage/sessions';
-import { ChatChangeStore } from './safety/chatChanges';
+import { SessionStore } from '@mitram/core/storage/sessions';
+import { ChatChangeStore } from '@mitram/core/safety/chatChanges';
 import { ChatViewProvider } from './webview/ChatViewProvider';
 import { ProposalContentProvider } from './webview/ProposalContentProvider';
 

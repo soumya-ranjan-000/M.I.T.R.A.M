@@ -4,8 +4,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CodeIndex, forEachTerm, hashTerm, listWorkspaceFiles, stem, terms, walkWorkspaceFiles } from '../src/agent/codeIndex';
-import { Retriever, bestWindow, formatRetrieved, isConfident, retrieve } from '../src/agent/retrieve';
+import { CodeIndex, forEachTerm, hashTerm, listWorkspaceFiles, stem, terms, walkWorkspaceFiles } from '@mitram/core/agent/codeIndex';
+import { Retriever, bestWindow, formatRetrieved, isConfident, retrieve } from '@mitram/core/agent/retrieve';
 
 const exec = promisify(execFile);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeDirectory, normalizeServerArgs } from '../../src/mcp/paths';
+import { normalizeDirectory, normalizeServerArgs } from '@mitram/core/mcp/paths';
 
 const win = { platform: 'win32', home: 'C:\\Users\\Ada', env: { USERPROFILE: 'C:\\Users\\Ada', Projects: 'D:\\work' }, base: 'C:\\Users\\Ada\\proj' };
 const nix = { platform: 'linux', home: '/home/ada', env: { WORK: '/srv/work' }, base: '/home/ada/proj' };

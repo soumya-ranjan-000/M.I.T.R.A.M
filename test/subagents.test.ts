@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NOT_STARTED, Slots, WRAP_UP_MESSAGE, createSubagentRunner, subagentTools } from '../src/agent/subagents';
-import type { ModelProvider, ProviderEvent, StreamRequest } from '../src/providers/ModelProvider';
-import { createDelegateTaskTool } from '../src/tools/delegateTask';
-import { Delegation, Tool, ToolContext, ToolRegistry } from '../src/tools/Tool';
-import { SUBAGENT_TOOL } from '../src/webview/protocol';
+import { NOT_STARTED, Slots, WRAP_UP_MESSAGE, createSubagentRunner, subagentTools } from '@mitram/core/agent/subagents';
+import type { ModelProvider, ProviderEvent, StreamRequest } from '@mitram/core/providers/ModelProvider';
+import { createDelegateTaskTool } from '@mitram/core/tools/delegateTask';
+import { Delegation, Tool, ToolContext, ToolRegistry } from '@mitram/core/tools/Tool';
+import { SUBAGENT_TOOL } from '@mitram/core/protocol';
 
 /** Resolves on the next turn of the event loop, so queued work can run. */
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ModelProvider, ProviderEvent, StreamRequest } from '../src/providers/ModelProvider';
+import type { ModelProvider, ProviderEvent, StreamRequest } from '@mitram/core/providers/ModelProvider';
 import { runTask } from './evals/runTask';
 import { tasks } from './evals/tasks';
 

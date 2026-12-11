@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { emptyBoard } from '../../src/agent/board';
-import type { Board } from '../../src/webview/protocol';
+import { emptyBoard } from '@mitram/core/agent/board';
+import type { Board } from '@mitram/core/protocol';
 
 export interface ToolCallRecord {
   name: string;

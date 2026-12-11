@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { FilePort } from './Tool';
+import type { FilePort } from '@mitram/core/tools/Tool';
 
 /**
  * File access that cooperates with the editor: reads see unsaved changes,

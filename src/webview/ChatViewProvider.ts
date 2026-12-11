@@ -3,30 +3,30 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { AgentEvent, ApprovalRequest, FileChange, runAgent } from '../agent/AgentLoop';
-import { emptyBoard } from '../agent/board';
-import { formatEnvironment } from '../agent/environment';
+import { AgentEvent, ApprovalRequest, FileChange, runAgent } from '@mitram/core/agent/AgentLoop';
+import { emptyBoard } from '@mitram/core/agent/board';
+import { formatEnvironment } from '@mitram/core/agent/environment';
 import { gatherEnvironment } from '../agent/gatherEnvironment';
-import { loadProjectInstructions } from '../agent/projectInstructions';
-import { buildUserContent } from '../agent/ContextBuilder';
+import { loadProjectInstructions } from '@mitram/core/agent/projectInstructions';
+import { buildUserContent } from '@mitram/core/agent/ContextBuilder';
 import { gatherContext } from '../agent/gatherContext';
-import { Retrieval, Retriever } from '../agent/retrieve';
-import { resolveInWorkspace } from '../safety/workspaceGuard';
-import { pruneAttachments } from '../agent/attachments';
-import { repairToolPairs } from '../agent/contextManager';
-import { ReadResult, readAttachment } from '../agent/fileReaders';
-import { buildSubagentPrompt, buildSystemPrompt } from '../agent/SystemPrompt';
-import { Slots, createSubagentRunner } from '../agent/subagents';
-import { AnthropicProvider } from '../providers/AnthropicProvider';
-import { OpenAIProvider, openAIEndpointProblem, usesOpenAI } from '../providers/OpenAIProvider';
-import { ChatMessage, ModelProvider, describeError } from '../providers/ModelProvider';
+import { Retrieval, Retriever } from '@mitram/core/agent/retrieve';
+import { resolveInWorkspace } from '@mitram/core/safety/workspaceGuard';
+import { pruneAttachments } from '@mitram/core/agent/attachments';
+import { repairToolPairs } from '@mitram/core/agent/contextManager';
+import { ReadResult, readAttachment } from '@mitram/core/agent/fileReaders';
+import { buildSubagentPrompt, buildSystemPrompt } from '@mitram/core/agent/SystemPrompt';
+import { Slots, createSubagentRunner } from '@mitram/core/agent/subagents';
+import { AnthropicProvider } from '@mitram/core/providers/AnthropicProvider';
+import { OpenAIProvider, openAIEndpointProblem, usesOpenAI } from '@mitram/core/providers/OpenAIProvider';
+import { ChatMessage, ModelProvider, describeError } from '@mitram/core/providers/ModelProvider';
 import { CommandRuleStore } from '../storage/commandRules';
 import { SecretStore } from '../storage/secrets';
-import { Session, SessionStore, newSession, titleFrom } from '../storage/sessions';
+import { Session, SessionStore, newSession, titleFrom } from '@mitram/core/storage/sessions';
 import { readSettings } from '../storage/settings';
-import { Checkpoint, withCheckpoint } from '../safety/checkpoints';
-import { ChatChangeStore } from '../safety/chatChanges';
-import { isAutoApproved } from '../safety/approvalPolicy';
+import { Checkpoint, withCheckpoint } from '@mitram/core/safety/checkpoints';
+import { ChatChangeStore } from '@mitram/core/safety/chatChanges';
+import { isAutoApproved } from '@mitram/core/safety/approvalPolicy';
 import {
   CommandRule,
   compileAnchoredPatterns,
@@ -34,27 +34,27 @@ import {
   describeRule,
   hasShellSyntax,
   suggestCommandRule,
-} from '../safety/commandPolicy';
-import { Logger } from '../logging';
+} from '@mitram/core/safety/commandPolicy';
+import { Logger } from '@mitram/core/logging';
 import { Notifier } from '../notifications/Notifier';
-import { VoiceSession, startVoiceSession } from '../voice/voiceServer';
-import { endpointProblem, transcribe } from '../voice/transcribe';
-import { appWindowArgs, findAppBrowser } from '../voice/appWindow';
+import { VoiceSession, startVoiceSession } from '@mitram/core/voice/voiceServer';
+import { endpointProblem, transcribe } from '@mitram/core/voice/transcribe';
+import { appWindowArgs, findAppBrowser } from '@mitram/core/voice/appWindow';
 import { McpConfigStore, McpServerEntry } from '../mcp/McpConfigStore';
-import { McpManager } from '../mcp/McpManager';
-import { normalizeDirectory } from '../mcp/paths';
-import { MCP_PRESETS, McpPreset, PresetField, buildEntry, hasDesktopDisplay } from '../mcp/presets';
+import { McpManager } from '@mitram/core/mcp/McpManager';
+import { normalizeDirectory } from '@mitram/core/mcp/paths';
+import { MCP_PRESETS, McpPreset, PresetField, buildEntry, hasDesktopDisplay } from '@mitram/core/mcp/presets';
 import { McpTrustStore } from '../storage/mcpTrust';
-import { isMcpToolName } from '../mcp/naming';
-import { mcpDestructiveReason } from '../safety/mcpDestructive';
-import { createRegistry } from '../tools';
-import { createDelegateTaskTool } from '../tools/delegateTask';
-import { Tool, ToolRegistry } from '../tools/Tool';
+import { isMcpToolName } from '@mitram/core/mcp/naming';
+import { mcpDestructiveReason } from '@mitram/core/safety/mcpDestructive';
+import { createRegistry } from '@mitram/core/tools';
+import { createDelegateTaskTool } from '@mitram/core/tools/delegateTask';
+import { Tool, ToolRegistry } from '@mitram/core/tools/Tool';
 import { createDiagnosticsReader, createVscodeFilePort } from '../tools/vscodeHost';
-import { ProcessManager } from '../tools/processes';
-import { describeActivity } from './activity';
-import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent, settleInterrupted } from './displayReducer';
-import { ChangeLog } from './changeLog';
+import { ProcessManager } from '@mitram/core/tools/processes';
+import { describeActivity } from '@mitram/core/protocol/activity';
+import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent, settleInterrupted } from '@mitram/core/protocol/displayReducer';
+import { ChangeLog } from '@mitram/core/protocol/changeLog';
 import { ProposalContentProvider } from './ProposalContentProvider';
 import {
   ApprovalDecision,
@@ -70,7 +70,7 @@ import {
   TaskView,
   WebviewToHost,
   isWebviewToHost,
-} from './protocol';
+} from '@mitram/core/protocol';
 
 interface Run {
   text: string;
@@ -543,7 +543,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
-    const distUri = vscode.Uri.joinPath(this.extensionUri, 'webview-ui', 'dist');
+    const distUri = vscode.Uri.joinPath(this.extensionUri, 'packages', 'ui', 'dist');
     view.webview.options = { enableScripts: true, localResourceRoots: [distUri] };
     view.webview.html = this.getHtml(view.webview, distUri);
 

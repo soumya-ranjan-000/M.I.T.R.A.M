@@ -24,7 +24,7 @@ npm run install:all
 npm run build
 ```
 
-Rebuild after every change: the host loads `dist/` and `webview-ui/dist/`.
+Rebuild after every change: the host loads `dist/` and `packages/ui/dist/`.
 
 ## Run (agent path)
 

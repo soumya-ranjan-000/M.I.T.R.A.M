@@ -9,8 +9,8 @@ import {
   pdfPageCount,
   pruneAttachments,
   sniffImageType,
-} from '../src/agent/attachments';
-import type { ChatMessage } from '../src/providers/ModelProvider';
+} from '@mitram/core/agent/attachments';
+import type { ChatMessage } from '@mitram/core/providers/ModelProvider';
 import { fakeImage, pngHeader } from './imageFixtures';
 
 /** The start of a JPEG file: SOI, an APP0 segment, a DHT segment, then the SOF0 frame header. */

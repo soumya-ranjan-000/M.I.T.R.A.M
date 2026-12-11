@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_TOOL_NAME, decodeToolName, describeToolName, encodeToolName, isMcpToolName } from '../../src/mcp/naming';
+import { MAX_TOOL_NAME, decodeToolName, describeToolName, encodeToolName, isMcpToolName } from '@mitram/core/mcp/naming';
 
 /** What the model API accepts for a tool name. */
 const VALID = /^[a-zA-Z0-9_-]{1,64}$/;

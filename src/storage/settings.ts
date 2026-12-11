@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
-import { McpServerConfig, parseServers } from '../mcp/config';
-import { NotifyMode, parseMode } from '../notifications/policy';
-import { DEFAULT_AZURE_API_VERSION } from '../providers/OpenAIProvider';
+import { McpServerConfig, parseServers } from '@mitram/core/mcp/config';
+import { NotifyMode, parseMode } from '@mitram/core/notifications/policy';
+import { DEFAULT_AZURE_API_VERSION } from '@mitram/core/providers/OpenAIProvider';
 
 export interface MitramSettings {
   endpoint: string;

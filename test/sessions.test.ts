@@ -2,9 +2,9 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { IMAGE_NOT_KEPT } from '../src/agent/attachments';
-import { SessionStore, forStorage, newSession, titleFrom } from '../src/storage/sessions';
-import type { ImageAttachment } from '../src/webview/protocol';
+import { IMAGE_NOT_KEPT } from '@mitram/core/agent/attachments';
+import { SessionStore, forStorage, newSession, titleFrom } from '@mitram/core/storage/sessions';
+import type { ImageAttachment } from '@mitram/core/protocol';
 
 let dir: string;
 beforeEach(async () => {

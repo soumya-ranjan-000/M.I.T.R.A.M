@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildUserContent, formatUserMessage, truncate } from '../src/agent/ContextBuilder';
-import type { FileAttachment, ImageAttachment } from '../src/webview/protocol';
+import { buildUserContent, formatUserMessage, truncate } from '@mitram/core/agent/ContextBuilder';
+import type { FileAttachment, ImageAttachment } from '@mitram/core/protocol';
 
 describe('formatUserMessage', () => {
   it('returns the text unchanged with no context', () => {
@@ -25,9 +25,9 @@ describe('truncate', () => {
   });
 });
 
-import { formatEnvironment } from '../src/agent/environment';
-import { INSTRUCTIONS_FILE, loadProjectInstructions } from '../src/agent/projectInstructions';
-import { buildSystemPrompt } from '../src/agent/SystemPrompt';
+import { formatEnvironment } from '@mitram/core/agent/environment';
+import { INSTRUCTIONS_FILE, loadProjectInstructions } from '@mitram/core/agent/projectInstructions';
+import { buildSystemPrompt } from '@mitram/core/agent/SystemPrompt';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';

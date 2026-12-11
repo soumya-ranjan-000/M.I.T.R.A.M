@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeServer, expandEnvRefs, formatAuthValue, parseServers } from '../../src/mcp/config';
+import { describeServer, expandEnvRefs, formatAuthValue, parseServers } from '@mitram/core/mcp/config';
 
 const one = (raw: unknown, env: Record<string, string | undefined> = {}) => parseServers(raw, env);
 

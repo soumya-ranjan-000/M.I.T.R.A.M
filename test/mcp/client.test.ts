@@ -3,8 +3,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
-import { McpClient, MISSING_KEY, stdioEnvironment } from '../../src/mcp/McpClient';
-import { parseServers, type McpServerConfig } from '../../src/mcp/config';
+import { McpClient, MISSING_KEY, stdioEnvironment } from '@mitram/core/mcp/McpClient';
+import { parseServers, type McpServerConfig } from '@mitram/core/mcp/config';
 
 const config = (raw: Record<string, unknown>, id = 'test'): McpServerConfig => {
   const { servers, problems } = parseServers({ [id]: raw }, {});

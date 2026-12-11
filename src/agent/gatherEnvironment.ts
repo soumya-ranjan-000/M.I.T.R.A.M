@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as vscode from 'vscode';
 import { createDiagnosticsReader } from '../tools/vscodeHost';
-import { EnvironmentInfo } from './environment';
+import { EnvironmentInfo } from '@mitram/core/agent/environment';
 
 const run = promisify(execFile);
 

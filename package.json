@@ -407,22 +407,27 @@
       }
     ]
   },
+  "workspaces": [
+    "packages/core",
+    "packages/ui"
+  ],
   "scripts": {
     "build:ext": "node esbuild.js",
-    "build:ui": "npm --prefix webview-ui run build",
+    "build:ui": "npm --workspace @mitram/ui run build",
     "build": "npm run build:ext && npm run build:ui",
     "watch:ext": "node esbuild.js --watch",
-    "watch:ui": "npm --prefix webview-ui run watch",
-    "typecheck": "tsc --noEmit",
+    "watch:ui": "npm --workspace @mitram/ui run watch",
+    "typecheck": "tsc --noEmit && npm run typecheck:core && npm --workspace @mitram/ui run typecheck",
+    "typecheck:core": "tsc --noEmit --project packages/core/tsconfig.json",
     "test": "vitest run",
-    "install:all": "npm install && npm --prefix webview-ui install",
+    "install:all": "npm install",
     "eval:build": "esbuild test/evals/run.ts --bundle --platform=node --target=node20 --outfile=dist/evals.js --log-level=warning",
     "eval": "npm run eval:build && node dist/evals.js",
     "bench:retrieval": "esbuild test/retrieval/bench.ts --bundle --platform=node --target=node20 --outfile=dist/retrieval-bench.js --log-level=warning && node --expose-gc dist/retrieval-bench.js",
     "test:coverage": "vitest run --coverage",
     "smoke:mcp": "esbuild scripts/mcp-smoke.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/mcp-smoke.js --log-level=warning && node dist/mcp-smoke.js",
     "smoke:mcp:playwright": "esbuild scripts/mcp-smoke-playwright.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/mcp-smoke-playwright.js --log-level=warning && node dist/mcp-smoke-playwright.js",
-    "build:prod": "node esbuild.js --production && npm --prefix webview-ui run build",
+    "build:prod": "node esbuild.js --production && npm --workspace @mitram/ui run build",
     "vscode:prepublish": "npm run build:prod",
     "package": "vsce package --no-dependencies",
     "dev": "node scripts/dev.js"

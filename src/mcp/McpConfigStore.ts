@@ -1,20 +1,10 @@
 import * as vscode from 'vscode';
-import { McpServerConfig, parseServers } from './config';
+import { McpServerConfig, McpServerEntry, parseServers } from '@mitram/core/mcp/config';
 
 const SECTION = 'mitram';
 const KEY = 'mcpServers';
 
-/** What a server looks like in settings.json, before validation. */
-export interface McpServerEntry {
-  command?: string;
-  args?: string[];
-  env?: Record<string, string>;
-  url?: string;
-  headers?: Record<string, string>;
-  transport?: 'stdio' | 'http' | 'sse';
-  auth?: { kind?: 'header' | 'env' | 'oauth'; name?: string; format?: string };
-  enabled?: boolean;
-}
+export type { McpServerEntry };
 
 /**
  * Reads and writes `mitram.mcpServers`.

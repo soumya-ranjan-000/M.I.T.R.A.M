@@ -1,14 +1,14 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { runAgent } from '../../src/agent/AgentLoop';
-import { emptyBoard } from '../../src/agent/board';
-import type { Board } from '../../src/webview/protocol';
-import { formatUserMessage } from '../../src/agent/ContextBuilder';
-import { buildSystemPrompt } from '../../src/agent/SystemPrompt';
-import type { ChatMessage, ModelProvider } from '../../src/providers/ModelProvider';
-import { createDefaultRegistry } from '../../src/tools';
-import { nodeFilePort } from '../../src/tools/NodeFilePort';
+import { runAgent } from '@mitram/core/agent/AgentLoop';
+import { emptyBoard } from '@mitram/core/agent/board';
+import type { Board } from '@mitram/core/protocol';
+import { formatUserMessage } from '@mitram/core/agent/ContextBuilder';
+import { buildSystemPrompt } from '@mitram/core/agent/SystemPrompt';
+import type { ChatMessage, ModelProvider } from '@mitram/core/providers/ModelProvider';
+import { createDefaultRegistry } from '@mitram/core/tools';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
 import { EvalTask, ToolCallRecord, makeContext, writeFixture } from './types';
 
 export interface TaskResult {

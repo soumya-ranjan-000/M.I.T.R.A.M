@@ -2,14 +2,14 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AgentEvent, AgentOptions, runAgent } from '../src/agent/AgentLoop';
-import { SUMMARY_PREFIX } from '../src/agent/contextManager';
-import { SUMMARY_SYSTEM } from '../src/agent/summarize';
-import { emptyBoard } from '../src/agent/board';
-import type { Board } from '../src/webview/protocol';
-import type { ChatMessage, ModelProvider, ProviderEvent, StreamRequest } from '../src/providers/ModelProvider';
-import { createDefaultRegistry } from '../src/tools';
-import { nodeFilePort } from '../src/tools/NodeFilePort';
+import { AgentEvent, AgentOptions, runAgent } from '@mitram/core/agent/AgentLoop';
+import { SUMMARY_PREFIX } from '@mitram/core/agent/contextManager';
+import { SUMMARY_SYSTEM } from '@mitram/core/agent/summarize';
+import { emptyBoard } from '@mitram/core/agent/board';
+import type { Board } from '@mitram/core/protocol';
+import type { ChatMessage, ModelProvider, ProviderEvent, StreamRequest } from '@mitram/core/providers/ModelProvider';
+import { createDefaultRegistry } from '@mitram/core/tools';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
 
 type Turn = ProviderEvent[];
 

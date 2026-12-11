@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as vscode from 'vscode';
-import { resolveInWorkspace } from '../safety/workspaceGuard';
-import { ContextPart, truncate } from './ContextBuilder';
+import { resolveInWorkspace } from '@mitram/core/safety/workspaceGuard';
+import { ContextPart, truncate } from '@mitram/core/agent/ContextBuilder';
 
 const MAX_FILE_CHARS = 60_000;
 

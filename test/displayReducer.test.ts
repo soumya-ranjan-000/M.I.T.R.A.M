@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent, settleInterrupted } from '../src/webview/displayReducer';
-import type { DisplayMessage } from '../src/webview/protocol';
+import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent, settleInterrupted } from '@mitram/core/protocol/displayReducer';
+import type { DisplayMessage } from '@mitram/core/protocol';
 
 describe('applyHostEvent', () => {
   it('appends streamed text to the last assistant message, or starts a new one after a tool', () => {

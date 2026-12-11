@@ -2,8 +2,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ChatChangeStore, diffCounts, type ChangeOwner } from '../src/safety/chatChanges';
-import { nodeFilePort } from '../src/tools/NodeFilePort';
+import { ChatChangeStore, diffCounts, type ChangeOwner } from '@mitram/core/safety/chatChanges';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
 
 let root: string;
 let store: ChatChangeStore;

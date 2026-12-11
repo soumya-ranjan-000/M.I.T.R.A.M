@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { McpCallResult, McpToolCaller, McpToolDefinition } from '../../src/mcp/McpClient';
-import { flattenResult, isReadOnlyHinted, mcpTool } from '../../src/mcp/mcpTool';
-import type { ToolContext } from '../../src/tools/Tool';
+import type { McpCallResult, McpToolCaller, McpToolDefinition } from '@mitram/core/mcp/McpClient';
+import { flattenResult, isReadOnlyHinted, mcpTool } from '@mitram/core/mcp/mcpTool';
+import type { ToolContext } from '@mitram/core/tools/Tool';
 
 const ctx = (signal: AbortSignal = new AbortController().signal): ToolContext => ({
   root: '/repo',

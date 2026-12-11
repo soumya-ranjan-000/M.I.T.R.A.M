@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MIN_DONE_MS, chooseChannel, parseMode } from '../src/notifications/policy';
+import { MIN_DONE_MS, chooseChannel, parseMode } from '@mitram/core/notifications/policy';
 
 const away = { windowFocused: false, viewVisible: false, remote: false };
 const watching = { windowFocused: true, viewVisible: true, remote: false };

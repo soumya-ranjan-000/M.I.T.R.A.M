@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { describeActivity, formatElapsed } from '../src/webview/activity';
-import type { DisplayMessage } from '../src/webview/protocol';
+import { describeActivity, formatElapsed } from '@mitram/core/protocol/activity';
+import type { DisplayMessage } from '@mitram/core/protocol';
 
 const tool = (status: 'pending' | 'running' | 'ok' | 'error' | 'rejected', summary = 'Read a.ts'): DisplayMessage => ({
   role: 'tool', id: 't', name: 'read_file', summary, status,

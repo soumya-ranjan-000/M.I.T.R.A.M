@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mcpDestructiveReason } from '../src/safety/mcpDestructive';
+import { mcpDestructiveReason } from '@mitram/core/safety/mcpDestructive';
 
 const pw = (tool: string) => `mcp__playwright__${tool}`;
 

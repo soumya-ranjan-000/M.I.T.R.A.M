@@ -40,17 +40,15 @@ stages:
           - task: Cache@2
             displayName: Cache npm downloads
             inputs:
-              key: 'npm | "$(Agent.OS)" | package-lock.json | webview-ui/package-lock.json'
+              key: 'npm | "$(Agent.OS)" | package-lock.json'
               restoreKeys: |
                 npm | "$(Agent.OS)"
               path: $(npm_config_cache)
 
-          # `npm ci` installs exactly what the lockfiles say and fails if they are out of date.
+          # One lockfile at the root covers every workspace (packages/core, packages/ui).
+          # `npm ci` installs exactly what it says and fails if it is out of date.
           - script: npm ci
-            displayName: Install (extension)
-          - script: npm ci
-            displayName: Install (webview)
-            workingDirectory: webview-ui
+            displayName: Install
 
           - script: npm run typecheck
             displayName: Type-check
@@ -83,7 +81,7 @@ stages:
           - task: CopyFiles@2
             displayName: Stage the .vsix
             inputs:
-              contents: '*.vsix'
+              contents: "*.vsix"
               targetFolder: $(Build.ArtifactStagingDirectory)
 
           - task: PublishPipelineArtifact@1

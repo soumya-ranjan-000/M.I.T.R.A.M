@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildNotifyCommand, cleanText, notifyOs } from '../src/notifications/osNotify';
+import { buildNotifyCommand, cleanText, notifyOs } from '@mitram/core/notifications/osNotify';
 
 describe('cleanText', () => {
   it('puts the text on one line without control characters', () => {

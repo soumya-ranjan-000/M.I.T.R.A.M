@@ -3,9 +3,9 @@
 //
 // Run: npx esbuild scripts/mcp-smoke-playwright.ts --bundle --platform=node --target=node20 \
 //        --format=cjs --outfile=/tmp/mcp-pw.js && node /tmp/mcp-pw.js
-import { McpManager } from '../src/mcp/McpManager';
-import { parseServers } from '../src/mcp/config';
-import { MCP_PRESETS, buildEntry, findPreset } from '../src/mcp/presets';
+import { McpManager } from '@mitram/core/mcp/McpManager';
+import { parseServers } from '@mitram/core/mcp/config';
+import { MCP_PRESETS, buildEntry, findPreset } from '@mitram/core/mcp/presets';
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = ''): void {

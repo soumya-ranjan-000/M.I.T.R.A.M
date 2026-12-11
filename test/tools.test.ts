@@ -2,10 +2,10 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDefaultRegistry } from '../src/tools';
-import { nodeFilePort } from '../src/tools/NodeFilePort';
-import { ToolContext } from '../src/tools/Tool';
-import { globToRegExp } from '../src/tools/walk';
+import { createDefaultRegistry } from '@mitram/core/tools';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
+import { ToolContext } from '@mitram/core/tools/Tool';
+import { globToRegExp } from '@mitram/core/tools/walk';
 
 let tmp: string;
 let root: string;

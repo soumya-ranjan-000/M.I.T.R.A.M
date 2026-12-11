@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage, ModelProvider, StreamRequest } from '../src/providers/ModelProvider';
-import { SUMMARY_SYSTEM, renderTranscript, summarizeMessages } from '../src/agent/summarize';
+import type { ChatMessage, ModelProvider, StreamRequest } from '@mitram/core/providers/ModelProvider';
+import { SUMMARY_SYSTEM, renderTranscript, summarizeMessages } from '@mitram/core/agent/summarize';
 
 const history: ChatMessage[] = [
   { role: 'user', content: '<environment>\nbranch: main\n</environment>\n\nAdd a slugify helper' },

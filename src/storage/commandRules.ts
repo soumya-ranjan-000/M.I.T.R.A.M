@@ -1,5 +1,5 @@
 import type * as vscode from 'vscode';
-import type { CommandRule } from '../safety/commandPolicy';
+import type { CommandRule } from '@mitram/core/safety/commandPolicy';
 
 const KEY = 'mitram.allowedCommands';
 

@@ -1,4 +1,5 @@
 # Everything not needed at runtime stays out of the package.
+# The host loads exactly two built things: dist/extension.js and packages/ui/dist/.
 src/**
 test/**
 sandbox/**
@@ -6,10 +7,12 @@ scripts/**
 media/logo.svg
 docs/**
 node_modules/**
-webview-ui/src/**
-webview-ui/node_modules/**
-webview-ui/*.json
-webview-ui/*.ts
+packages/core/**
+packages/ui/src/**
+packages/ui/node_modules/**
+packages/ui/*.json
+packages/ui/*.ts
+tsconfig.base.json
 .vscode/**
 .claude/**
 .gitignore

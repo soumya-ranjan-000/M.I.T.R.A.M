@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Logger, LogSink, buildDiagnostics, redact } from '../src/logging';
+import { Logger, LogSink, buildDiagnostics, redact } from '@mitram/core/logging';
 
 describe('redact', () => {
   it('removes API keys and auth headers in common shapes', () => {

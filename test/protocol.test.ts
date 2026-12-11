@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MAX_IMAGE_BYTES, base64Bytes, isWebviewToHost } from '../src/webview/protocol';
+import { MAX_IMAGE_BYTES, base64Bytes, isWebviewToHost } from '@mitram/core/protocol';
 
 describe('isWebviewToHost', () => {
   it('accepts valid messages', () => {
@@ -102,7 +102,7 @@ describe('isWebviewToHost: MCP messages', () => {
   // The key is typed into a native prompt in the host, so no message type may declare a field
   // for one. Checked against the source, since a type cannot be inspected at run time.
   it('declares no field for an API key on any MCP message', () => {
-    const source = readFileSync(join(__dirname, '..', 'src', 'webview', 'protocol.ts'), 'utf8');
+    const source = readFileSync(join(__dirname, '..', 'packages', 'core', 'protocol', 'index.ts'), 'utf8');
     const mcpMessages = source.match(/\{ type: 'mcp[^}]*\}/g) ?? [];
 
     expect(mcpMessages.length).toBeGreaterThan(5);

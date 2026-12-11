@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHUNK_MIN_CHARS, splitMarkdown } from '../webview-ui/src/markdownChunks';
+import { CHUNK_MIN_CHARS, splitMarkdown } from '../packages/ui/src/markdownChunks';
 
 const filler = (n: number) => `${'word '.repeat(Math.ceil(n / 5))}`.trim();
 const pad = `${filler(CHUNK_MIN_CHARS)}\n\n`;

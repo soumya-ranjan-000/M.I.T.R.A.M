@@ -6,7 +6,7 @@ import {
   isSafeReadOnlyCommand,
   matchesRule,
   suggestCommandRule,
-} from '../src/safety/commandPolicy';
+} from '@mitram/core/safety/commandPolicy';
 
 describe('checkCommand (blocked)', () => {
   const blocked = [

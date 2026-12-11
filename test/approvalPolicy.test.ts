@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ApprovalSettings, isAutoApproved } from '../src/safety/approvalPolicy';
-import { compileAnchoredPatterns } from '../src/safety/commandPolicy';
+import { ApprovalSettings, isAutoApproved } from '@mitram/core/safety/approvalPolicy';
+import { compileAnchoredPatterns } from '@mitram/core/safety/commandPolicy';
 
 const off: ApprovalSettings = { skipApprovalPrompts: false, autoApproveEdits: false, autoApproveSafeCommands: false, autoApproveCommands: [], allowedCommands: [] };
 const cmd = (command: string) => ({ command });

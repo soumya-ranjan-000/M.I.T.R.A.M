@@ -5,9 +5,9 @@
 // Run: npx esbuild scripts/mcp-smoke.ts --bundle --platform=node --target=node20 \
 //        --format=cjs --outfile=/tmp/mcp-smoke.js && node /tmp/mcp-smoke.js
 import { join } from 'node:path';
-import { McpClient } from '../src/mcp/McpClient';
-import { McpManager } from '../src/mcp/McpManager';
-import { parseServers } from '../src/mcp/config';
+import { McpClient } from '@mitram/core/mcp/McpClient';
+import { McpManager } from '@mitram/core/mcp/McpManager';
+import { parseServers } from '@mitram/core/mcp/config';
 
 // Resolved from the working directory, not __dirname: this file is bundled to a temporary
 // path before it runs, so __dirname would point at the bundle's directory.

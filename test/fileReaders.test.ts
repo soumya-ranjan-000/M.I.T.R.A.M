@@ -1,7 +1,7 @@
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { decodeText, readAttachment } from '../src/agent/fileReaders';
-import { MAX_FILE_TEXT_CHARS } from '../src/webview/protocol';
+import { decodeText, readAttachment } from '@mitram/core/agent/fileReaders';
+import { MAX_FILE_TEXT_CHARS } from '@mitram/core/protocol';
 import { pngHeader } from './imageFixtures';
 
 /** A ZIP archive, as Office and LibreOffice files are. `stored` names entries saved without compression. */

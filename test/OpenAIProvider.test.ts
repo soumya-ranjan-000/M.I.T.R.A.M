@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage, ProviderEvent } from '../src/providers/ModelProvider';
-import { OpenAIProvider, chatCompletionsUrl, openAIEndpointProblem, toOpenAIMessages, usesOpenAI } from '../src/providers/OpenAIProvider';
+import type { ChatMessage, ProviderEvent } from '@mitram/core/providers/ModelProvider';
+import { OpenAIProvider, chatCompletionsUrl, openAIEndpointProblem, toOpenAIMessages, usesOpenAI } from '@mitram/core/providers/OpenAIProvider';
 
 /** A fetch that answers with the given server-sent events and records what it was sent. */
 function sse(events: unknown[], { status = 200, splitAt = 7 } = {}) {

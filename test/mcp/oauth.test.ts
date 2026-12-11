@@ -11,9 +11,9 @@ import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/share
 // @ts-expect-error express ships no types here and the SDK's own types are not needed for a fake server
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { McpClient } from '../../src/mcp/McpClient';
-import { McpServerConfig } from '../../src/mcp/config';
-import { McpOAuthProvider, OAuthHost, OAuthStore, SignInRequired, isSafeAuthorizationUrl, startOAuthCallback } from '../../src/mcp/oauth';
+import { McpClient } from '@mitram/core/mcp/McpClient';
+import { McpServerConfig } from '@mitram/core/mcp/config';
+import { McpOAuthProvider, OAuthHost, OAuthStore, SignInRequired, isSafeAuthorizationUrl, startOAuthCallback } from '@mitram/core/mcp/oauth';
 
 /** A stand-in for a hosted MCP server with OAuth: registration, authorize, token, refresh, and a tool behind a bearer token. */
 async function fakeServer() {

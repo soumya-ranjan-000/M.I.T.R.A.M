@@ -12,6 +12,8 @@ async function main() {
     target: 'node20',
     outfile: 'dist/extension.js',
     external: ['vscode'],
+    // Honour the "@mitram/core/*" paths from tsconfig.base.json when bundling.
+    tsconfig: 'tsconfig.json',
     sourcemap: !production,
     minify: production,
     logLevel: 'info',

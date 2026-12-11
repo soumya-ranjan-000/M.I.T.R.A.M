@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { DisplayMessage } from '../src/webview/protocol';
-import { commandExit, describeSteps, describeWork, firstOf, foldTurns, groupSteps, isNotice, liveSteps, stepsOf, stepsStatus, type StepMessage, type WorkItem } from '../src/webview/steps';
+import type { DisplayMessage } from '@mitram/core/protocol';
+import { commandExit, describeSteps, describeWork, firstOf, foldTurns, groupSteps, isNotice, liveSteps, stepsOf, stepsStatus, type StepMessage, type WorkItem } from '@mitram/core/protocol/steps';
 
 type Status = 'pending' | 'running' | 'ok' | 'error' | 'rejected';
 type ToolMessage = Extract<StepMessage, { role: 'tool' }>;

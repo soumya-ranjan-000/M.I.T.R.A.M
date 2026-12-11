@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSlash, suggestSlash } from '../src/webview/slashCommands';
+import { parseSlash, suggestSlash } from '@mitram/core/protocol/slashCommands';
 
 describe('suggestSlash', () => {
   it('lists every command for a bare slash', () => {

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
-import { NotifyKind, NotifyMode, chooseChannel } from './policy';
-import { notifyOs } from './osNotify';
+import { NotifyKind, NotifyMode, chooseChannel } from '@mitram/core/notifications/policy';
+import { notifyOs } from '@mitram/core/notifications/osNotify';
 
 export interface NotifierDeps {
   mode: () => NotifyMode;

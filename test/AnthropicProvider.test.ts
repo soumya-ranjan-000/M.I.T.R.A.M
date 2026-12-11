@@ -1,8 +1,8 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AnthropicProvider } from '../src/providers/AnthropicProvider';
-import type { ProviderEvent } from '../src/providers/ModelProvider';
+import { AnthropicProvider } from '@mitram/core/providers/AnthropicProvider';
+import type { ProviderEvent } from '@mitram/core/providers/ModelProvider';
 
 let server: http.Server;
 let baseURL = '';

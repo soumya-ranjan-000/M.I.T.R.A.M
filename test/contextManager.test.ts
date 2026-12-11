@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   CLEARED_TOOL_OUTPUT, INTERRUPTED_TOOL_RESULT, REMOVED_CONTEXT, REMOVED_TURNS, SUMMARY_PREFIX, estimateMessageTokens, manageContext,
   manageContextAsync, repairToolPairs,
-} from '../src/agent/contextManager';
-import { REMOVED_IMAGE } from '../src/agent/attachments';
-import type { ChatMessage } from '../src/providers/ModelProvider';
+} from '@mitram/core/agent/contextManager';
+import { REMOVED_IMAGE } from '@mitram/core/agent/attachments';
+import type { ChatMessage } from '@mitram/core/providers/ModelProvider';
 import { fakeImage } from './imageFixtures';
 
 const big = (n: number) => 'x'.repeat(n);

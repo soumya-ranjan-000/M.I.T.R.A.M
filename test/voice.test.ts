@@ -1,8 +1,8 @@
 import * as http from 'node:http';
 import { describe, expect, it } from 'vitest';
-import { renderVoicePage } from '../src/voice/voicePage';
-import { startVoiceSession } from '../src/voice/voiceServer';
-import { authHeaders, endpointProblem, transcribe, transcriptionUrl } from '../src/voice/transcribe';
+import { renderVoicePage } from '@mitram/core/voice/voicePage';
+import { startVoiceSession } from '@mitram/core/voice/voiceServer';
+import { authHeaders, endpointProblem, transcribe, transcriptionUrl } from '@mitram/core/voice/transcribe';
 
 interface Reply {
   status: number;

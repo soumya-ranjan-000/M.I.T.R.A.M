@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeLog } from '../src/webview/changeLog';
+import { ChangeLog } from '@mitram/core/protocol/changeLog';
 
 const change = (abs: string, before: string | null, after: string) => ({ path: abs.replace('/w/', ''), abs, before, after });
 

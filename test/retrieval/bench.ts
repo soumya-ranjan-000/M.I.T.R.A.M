@@ -16,12 +16,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
-import { CodeIndex, walkWorkspaceFiles } from '../../src/agent/codeIndex';
-import { retrieve } from '../../src/agent/retrieve';
-import { nodeFilePort } from '../../src/tools/NodeFilePort';
-import { findFilesTool, searchFilesTool } from '../../src/tools/searchFiles';
-import type { ToolContext } from '../../src/tools/Tool';
-import { walkFiles } from '../../src/tools/walk';
+import { CodeIndex, walkWorkspaceFiles } from '@mitram/core/agent/codeIndex';
+import { retrieve } from '@mitram/core/agent/retrieve';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
+import { findFilesTool, searchFilesTool } from '@mitram/core/tools/searchFiles';
+import type { ToolContext } from '@mitram/core/tools/Tool';
+import { walkFiles } from '@mitram/core/tools/walk';
 import { RetrievalRequest, SNAPSHOT_REF, chatter, heldoutChatter, heldoutChatter2, heldoutChatter3, requests } from './requests';
 
 const exec = promisify(execFile);

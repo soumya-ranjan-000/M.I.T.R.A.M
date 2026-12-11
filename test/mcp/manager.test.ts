@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { McpClient, type McpClientDeps } from '../../src/mcp/McpClient';
-import { McpManager } from '../../src/mcp/McpManager';
-import { parseServers, type McpServerConfig } from '../../src/mcp/config';
+import { McpClient, type McpClientDeps } from '@mitram/core/mcp/McpClient';
+import { McpManager } from '@mitram/core/mcp/McpManager';
+import { parseServers, type McpServerConfig } from '@mitram/core/mcp/config';
 
 const configs = (raw: Record<string, unknown>): McpServerConfig[] => {
   const { servers, problems } = parseServers(raw, {});

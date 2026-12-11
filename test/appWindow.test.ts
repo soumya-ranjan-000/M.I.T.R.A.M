@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appWindowArgs, findAppBrowser } from '../src/voice/appWindow';
+import { appWindowArgs, findAppBrowser } from '@mitram/core/voice/appWindow';
 
 const have = (...present: string[]) => (p: string) => present.includes(p);
 

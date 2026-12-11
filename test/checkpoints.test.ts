@@ -2,9 +2,9 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Checkpoint, withCheckpoint } from '../src/safety/checkpoints';
-import { createDefaultRegistry } from '../src/tools';
-import { nodeFilePort } from '../src/tools/NodeFilePort';
+import { Checkpoint, withCheckpoint } from '@mitram/core/safety/checkpoints';
+import { createDefaultRegistry } from '@mitram/core/tools';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
 
 let root: string;
 beforeEach(async () => {

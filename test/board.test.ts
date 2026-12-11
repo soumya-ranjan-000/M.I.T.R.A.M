@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BoardInputError, MAX_TASKS, applyBoardUpdate, boardProgress, describeBoard, emptyBoard, renderBoardForModel } from '../src/agent/board';
+import { BoardInputError, MAX_TASKS, applyBoardUpdate, boardProgress, describeBoard, emptyBoard, renderBoardForModel } from '@mitram/core/agent/board';
 
 const task = (title: string, status = 'pending') => ({ title, status });
 
