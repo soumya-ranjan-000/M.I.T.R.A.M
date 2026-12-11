@@ -18,14 +18,15 @@ export const runCommandTool: Tool = {
   description:
     'Run a shell command in the workspace root and return its exit code and combined output (stdout and stderr). ' +
     'Use it to run tests, builds, linters and git. Commands must not be interactive. ' +
-    `Times out after ${DEFAULT_TIMEOUT_S} seconds by default. ` +
+    `After ${DEFAULT_TIMEOUT_S} seconds (by default) a command still running is moved to the background rather than killed, ` +
+    'and so is one that prints that it is a server or watcher; set timeout_seconds to have it killed at that time instead. ' +
     'For a dev server, watcher or anything else that does not finish on its own, set background: true: the command keeps running, ' +
     'the call returns its first few seconds of output and a process id, and you check on it with read_process_output and stop it with stop_process.',
   inputSchema: {
     type: 'object',
     properties: {
       command: { type: 'string', description: 'The shell command to run.' },
-      timeout_seconds: { type: 'integer', description: `Timeout in seconds (max ${MAX_TIMEOUT_S}). Ignored with background.` },
+      timeout_seconds: { type: 'integer', description: `Kill the command after this many seconds (max ${MAX_TIMEOUT_S}). Ignored with background.` },
       background: { type: 'boolean', description: 'Leave the command running and return at once with a process id.' },
     },
     required: ['command'],
@@ -46,69 +47,139 @@ export const runCommandTool: Tool = {
     const command = reqString(input, 'command');
     if (!command.trim()) throw new ToolInputError('command must not be empty.');
     if ((input as { background?: unknown }).background === true) return runInBackground(command, ctx);
-    const timeoutS = Math.min(MAX_TIMEOUT_S, Math.max(1, optInt(input, 'timeout_seconds') ?? DEFAULT_TIMEOUT_S));
-
-    return new Promise<string>((resolve, reject) => {
-      const child = spawn(command, {
-        shell: true,
-        cwd: ctx.root,
-        // Own process group so the whole tree can be killed on timeout or cancel.
-        detached: process.platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, CI: '1', PAGER: 'cat', GIT_PAGER: 'cat' },
-      });
-
-      let output = '';
-      let timedOut = false;
-      // Output arrives in many small pieces; the card is refreshed with what has come at most this often.
-      let progressTimer: NodeJS.Timeout | undefined;
-      const append = (chunk: Buffer) => {
-        if (output.length < MAX_CAPTURE_CHARS) output += chunk.toString('utf8');
-        if (ctx.progress && !progressTimer) {
-          progressTimer = setTimeout(() => {
-            progressTimer = undefined;
-            ctx.progress?.(output);
-          }, PROGRESS_INTERVAL_MS);
-        }
-      };
-      child.stdout.on('data', append);
-      child.stderr.on('data', append);
-
-      const kill = () => {
-        try {
-          if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
-          else child.kill('SIGKILL');
-        } catch {
-          // Already exited.
-        }
-      };
-      const timer = setTimeout(() => {
-        timedOut = true;
-        kill();
-      }, timeoutS * 1000);
-      const onAbort = () => kill();
-      ctx.signal.addEventListener('abort', onAbort, { once: true });
-
-      const cleanup = () => {
-        clearTimeout(timer);
-        clearTimeout(progressTimer);
-        ctx.signal.removeEventListener('abort', onAbort);
-      };
-
-      child.on('error', (err) => {
-        cleanup();
-        reject(new Error(`Failed to start command: ${err.message}`));
-      });
-      child.on('close', (code, signal) => {
-        cleanup();
-        if (ctx.signal.aborted) return reject(new Error('Cancelled by user.'));
-        const body = truncateMiddle(output.trimEnd(), MAX_OUTPUT_CHARS) || '(no output)';
-        if (timedOut) return resolve(`Timed out after ${timeoutS}s and was killed.\n${body}`);
-        resolve(`exit code ${code ?? `signal ${signal}`}\n${body}`);
-      });
-    });
+    const explicitTimeout = optInt(input, 'timeout_seconds');
+    const timeoutS = Math.min(MAX_TIMEOUT_S, Math.max(1, explicitTimeout ?? DEFAULT_TIMEOUT_S));
+    return runForeground(command, timeoutS, explicitTimeout !== undefined, ctx);
   },
 };
+
+/** Why a foreground command was moved to the background. */
+type DetachReason = 'timeout' | 'server' | 'interrupt';
+
+/**
+ * Output that means "I am up and will keep running": a dev server or a watcher started without
+ * `background`. Such a command would otherwise hold the run until it timed out and was killed.
+ */
+const LONG_RUNNING = /(listening (on|at)\b|server (is )?(running|started|ready)|\bready in \d|\blocal:\s+https?:\/\/|started server on|watching for (file )?changes|press ctrl\+c to (stop|quit)|waiting for file changes)/i;
+/** How long a command must keep running after it looks like a server before it is moved. */
+const SERVER_SETTLE_MS = 2000;
+/** The least time a command runs before a message from the user moves it, so quick ones just finish. */
+const INTERRUPT_GRACE_MS = 3000;
+
+function runForeground(command: string, timeoutS: number, explicitTimeout: boolean, ctx: ToolContext): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const startedAt = Date.now();
+    const child = spawn(command, {
+      shell: true,
+      cwd: ctx.root,
+      // Own process group so the whole tree can be killed on timeout or cancel.
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, CI: '1', PAGER: 'cat', GIT_PAGER: 'cat' },
+    });
+    // Without a process port there is nowhere to move the command to, so it is killed as before.
+    const canDetach = !!ctx.processes?.adopt;
+
+    let output = '';
+    let timedOut = false;
+    let settled = false;
+    // Output arrives in many small pieces; the card is refreshed with what has come at most this often.
+    let progressTimer: NodeJS.Timeout | undefined;
+    let serverTimer: NodeJS.Timeout | undefined;
+    let interruptTimer: NodeJS.Timeout | undefined;
+    const append = (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      if (output.length < MAX_CAPTURE_CHARS) output += text;
+      if (canDetach && !explicitTimeout && !serverTimer && LONG_RUNNING.test(text)) {
+        serverTimer = setTimeout(() => detach('server'), SERVER_SETTLE_MS);
+      }
+      if (ctx.progress && !progressTimer) {
+        progressTimer = setTimeout(() => {
+          progressTimer = undefined;
+          ctx.progress?.(output);
+        }, PROGRESS_INTERVAL_MS);
+      }
+    };
+    child.stdout.on('data', append);
+    child.stderr.on('data', append);
+
+    const kill = () => {
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+    };
+    const timer = setTimeout(() => {
+      // A time the model chose is a limit; the default is only how long it is worth waiting here.
+      if (canDetach && !explicitTimeout && detach('timeout')) return;
+      timedOut = true;
+      kill();
+    }, timeoutS * 1000);
+    const onAbort = () => kill();
+    ctx.signal.addEventListener('abort', onAbort, { once: true });
+    const onInterrupt = () => {
+      interruptTimer ??= setTimeout(() => detach('interrupt'), Math.max(0, INTERRUPT_GRACE_MS - (Date.now() - startedAt)));
+    };
+    if (canDetach) {
+      if (ctx.interrupt?.aborted) onInterrupt();
+      else ctx.interrupt?.addEventListener('abort', onInterrupt, { once: true });
+    }
+
+    const cleanup = () => {
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(progressTimer);
+      clearTimeout(serverTimer);
+      clearTimeout(interruptTimer);
+      ctx.signal.removeEventListener('abort', onAbort);
+      ctx.interrupt?.removeEventListener('abort', onInterrupt);
+    };
+
+    /** Leaves the command running as a background process and returns. False if it could not be moved. */
+    function detach(reason: DetachReason): boolean {
+      if (settled || ctx.signal.aborted || child.exitCode !== null || child.signalCode !== null) return false;
+      let id: string;
+      try {
+        id = ctx.processes!.adopt!(child, command, output, startedAt).id;
+      } catch {
+        return false;
+      }
+      cleanup();
+      child.stdout.off('data', append);
+      child.stderr.off('data', append);
+      ctx.progress?.(output);
+      const body = truncateMiddle(output.trimEnd(), MAX_OUTPUT_CHARS) || '(no output yet)';
+      const seconds = Math.round((Date.now() - startedAt) / 1000);
+      const why =
+        reason === 'timeout'
+          ? `Still running after ${seconds}s, so it was moved to the background as process ${id} instead of being killed.`
+          : reason === 'server'
+            ? `This looks like a server or watcher that keeps running, so it was moved to the background as process ${id}.`
+            : `A new message arrived while this command was running (${seconds}s so far). It carries on in the background as process ${id}: read the message and act on it first.`;
+      resolve(
+        `${why}\nOutput so far:\n${body}\n\n` +
+          `Use read_process_output with id "${id}" (wait_seconds waits for more output or for it to end) to follow it, and stop_process to stop it.`,
+      );
+      return true;
+    }
+
+    child.on('error', (err) => {
+      if (settled) return;
+      cleanup();
+      reject(new Error(`Failed to start command: ${err.message}`));
+    });
+    child.on('close', (code, signal) => {
+      if (settled) return;
+      cleanup();
+      if (ctx.signal.aborted) return reject(new Error('Cancelled by user.'));
+      const body = truncateMiddle(output.trimEnd(), MAX_OUTPUT_CHARS) || '(no output)';
+      if (timedOut) return resolve(`Timed out after ${timeoutS}s and was killed.\n${body}`);
+      resolve(`exit code ${code ?? `signal ${signal}`}\n${body}`);
+    });
+  });
+}
 
 /** Starts the command, watches it for a few seconds, and leaves it running. */
 async function runInBackground(command: string, ctx: ToolContext): Promise<string> {

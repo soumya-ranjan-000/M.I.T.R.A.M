@@ -43,7 +43,7 @@ import { appWindowArgs, findAppBrowser } from '../voice/appWindow';
 import { McpConfigStore, McpServerEntry } from '../mcp/McpConfigStore';
 import { McpManager } from '../mcp/McpManager';
 import { normalizeDirectory } from '../mcp/paths';
-import { MCP_PRESETS, McpPreset, buildEntry } from '../mcp/presets';
+import { MCP_PRESETS, McpPreset, PresetField, buildEntry, hasDesktopDisplay } from '../mcp/presets';
 import { McpTrustStore } from '../storage/mcpTrust';
 import { createRegistry } from '../tools';
 import { createDelegateTaskTool } from '../tools/delegateTask';
@@ -51,7 +51,7 @@ import { Tool, ToolRegistry } from '../tools/Tool';
 import { createDiagnosticsReader, createVscodeFilePort } from '../tools/vscodeHost';
 import { ProcessManager } from '../tools/processes';
 import { describeActivity } from './activity';
-import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent } from './displayReducer';
+import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent, settleInterrupted } from './displayReducer';
 import { ChangeLog } from './changeLog';
 import { ProposalContentProvider } from './ProposalContentProvider';
 import {
@@ -62,6 +62,7 @@ import {
   MAX_FILES,
   MAX_IMAGES,
   MAX_UPLOAD_BYTES,
+  PauseReason,
   ProcessAction,
   ProcessView,
   TaskView,
@@ -110,6 +111,8 @@ interface ChatRun {
   queuedRuns: number;
   /** Messages sent while a run was working, for it to read before its next step. */
   steering: { run: Run; content: ChatMessage['content'] }[];
+  /** Aborted when a message is added to `steering`, so a long tool call gives way; renewed when they are read. */
+  steerSignal: AbortController;
   lastRun?: Run;
   pendingApprovals: Map<string, (d: ApprovalDecision) => void>;
   pendingTools: Map<string, ApprovalRequest>;
@@ -123,7 +126,7 @@ interface ChatRun {
   touched: Set<string>;
   usage?: Extract<HostToWebview, { type: 'usage' }>;
   /** How the last run ended, shown again when the chat is opened. Cleared when the next run starts. */
-  ended?: { kind: 'done' } | { kind: 'paused'; reason: 'steps' | 'time' | 'stuck'; steps: number } | { kind: 'error'; message: string; needsSetup: boolean };
+  ended?: { kind: 'done' } | { kind: 'paused'; reason: PauseReason; steps: number } | { kind: 'error'; message: string; needsSetup: boolean };
   /** It ended while another chat was on screen and has not been opened since. */
   unread: boolean;
   /** The chat was deleted: its run must not save it back. */
@@ -136,6 +139,7 @@ function newChatRun(session: Session): ChatRun {
     running: Promise.resolve(),
     queuedRuns: 0,
     steering: [],
+    steerSignal: new AbortController(),
     pendingApprovals: new Map(),
     pendingTools: new Map(),
     alwaysAllowed: new Set(),
@@ -169,6 +173,9 @@ const PAGE_LOAD_MS = 6000;
 const STOP_WAIT_MS = 5000;
 const OTHER_MODEL = 'Enter another model or deployment name…';
 
+/** How often a working chat is saved, so a crash or reload loses at most this much of the transcript. */
+const PROGRESS_SAVE_MS = 5000;
+
 const FILE_EXCLUDE = '**/{node_modules,.git,dist,out,build,.vscode-test}/**';
 const FILE_CACHE_MS = 10_000;
 
@@ -196,6 +203,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private fileCache?: { at: number; files: string[] };
   private readonly retriever = new Retriever((message) => this.logger.info(message));
   private loaded?: Promise<void>;
+  /** The user opened a chat before the saved ones loaded: loading must not switch back. */
+  private navigated = false;
+  /** Pending saves of working chats, by session id. */
+  private readonly progressSaves = new Map<string, NodeJS.Timeout>();
   private readonly checkpoints = new Map<string, Checkpoint>();
   /** What each finished edit changed, for the diff a card opens. Lost when the window reloads. */
   private readonly changes = new ChangeLog();
@@ -326,6 +337,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async addFromPreset(preset: McpPreset): Promise<string | undefined> {
     const answers: Record<string, string> = {};
     for (const field of preset.fields ?? []) {
+      if (field.kind === 'choice') {
+        const choice = await this.askPresetChoice(preset, field);
+        if (choice === undefined) return undefined;
+        answers[field.id] = choice;
+        continue;
+      }
       const folder = field.kind === 'directory';
       const pathEnv = { platform: process.platform, home: os.homedir(), env: process.env, base: workspaceRoot() };
       const value = await vscode.window.showInputBox({
@@ -354,6 +371,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     await this.mcpConfig!.add(id, buildEntry(preset, answers));
     return id;
+  }
+
+  /**
+   * Offers a `choice` field's options. An option that needs a desktop display is confirmed first on
+   * a machine without one, because the server would otherwise be written now and fail later, in the
+   * middle of a conversation, where the reason is far less obvious.
+   */
+  private async askPresetChoice(preset: McpPreset, field: PresetField): Promise<string | undefined> {
+    const picked = await vscode.window.showQuickPick(
+      (field.choices ?? []).map((choice) => ({ label: choice.label, detail: choice.detail, choice })),
+      { title: `Add ${preset.label}`, placeHolder: field.label, ignoreFocusOut: true },
+    );
+    if (!picked) return undefined;
+
+    if (picked.choice.requiresDisplay && !hasDesktopDisplay(process.platform, process.env)) {
+      const anyway = 'Add anyway';
+      const answer = await vscode.window.showWarningMessage(
+        `This machine has no desktop display, so "${picked.choice.label}" cannot open one. The server will report an error instead of falling back to a hidden browser.`,
+        { modal: true },
+        anyway,
+      );
+      if (answer !== anyway) return undefined;
+    }
+    return picked.choice.value;
   }
 
   /** The "Custom…" path: a command line or a URL, typed by the user. */
@@ -503,7 +544,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     view.webview.html = this.getHtml(view.webview, distUri);
 
     view.webview.onDidReceiveMessage((message: unknown) => {
-      if (isWebviewToHost(message)) void this.handle(message);
+      if (!isWebviewToHost(message)) return;
+      // A failure here used to vanish as an unhandled rejection, which looked like a button doing nothing.
+      this.handle(message).catch((error: unknown) => {
+        this.logger.error(`webview message "${message.type}" failed: ${describeError(error)}`);
+        void vscode.window.showErrorMessage(`M.I.T.R.A.M: ${describeError(error)}`);
+      });
     });
   }
 
@@ -513,9 +559,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /** Opens an empty chat. A run in the chat being left keeps going. */
   async newChat(): Promise<void> {
+    this.navigated = true;
     this.session = newSession();
-    await this.store.setActive(null);
+    // The screen first: the save waits behind any other chat's save, and may fail, and neither
+    // may keep the new chat from opening.
     this.showSession();
+    await this.persistActive(null);
+  }
+
+  /** Remembers which chat to open next time. Failing to is not worth interrupting the user for. */
+  private async persistActive(id: string | null): Promise<void> {
+    try {
+      await this.store.setActive(id);
+    } catch (error) {
+      this.logger.error(`could not save the active chat: ${describeError(error)}`);
+    }
   }
 
   /** The run state of a chat, created the first time it is needed. */
@@ -752,8 +810,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private async init(): Promise<void> {
     this.loaded ??= this.store.load().then(() => {
+      this.recoverInterrupted();
       const active = this.store.activeId ? this.store.get(this.store.activeId) : undefined;
-      if (active) this.session = active;
+      // Unless the user already opened another chat (or a new one) while this loaded.
+      if (active && !this.navigated) this.session = active;
       // Earlier content kept for chats that have since been deleted or dropped from the list.
       void this.chatChanges.prune(this.store.list().map((s) => s.id));
     });
@@ -768,6 +828,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.postDisplaySettings();
   }
 
+  /**
+   * Chats whose run was cut off by the window closing or reloading: their cards stop spinning, and
+   * they offer Continue. The history needs no repair here; the next run repairs unanswered calls.
+   */
+  private recoverInterrupted(): void {
+    for (const session of this.store.list()) {
+      if (!session.running) continue;
+      session.running = false;
+      session.display = settleInterrupted(session.display);
+      const chat = this.chatRun(session);
+      chat.ended = { kind: 'paused', reason: 'interrupted', steps: 0 };
+      chat.unread = true;
+      this.logger.info(`chat ${session.id}: its last run was interrupted by a reload`);
+      void this.store.save(session, false).catch(() => undefined);
+    }
+  }
+
   private postDisplaySettings(): void {
     this.post({ type: 'displaySettings', collapseToolCalls: readSettings().collapseToolCalls });
   }
@@ -776,9 +853,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async switchSession(id: string): Promise<void> {
     const target = this.store.get(id);
     if (!target) return;
-    this.session = target;
-    await this.store.setActive(id);
+    this.navigated = true;
+    // A chat working in the background holds the live copy; the stored one can be older.
+    this.session = this.runs.get(id)?.session ?? target;
     this.showSession();
+    await this.persistActive(id);
   }
 
   /** Sends everything the webview shows for the chat on screen, after a switch or when the view is rebuilt. */
@@ -997,6 +1076,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const content = buildUserContent(run.text, parts, '', run.images, run.files);
     if (chat.abort === active && !active?.signal.aborted) {
       chat.steering.push({ run: shown, content });
+      // A command or wait in progress gives way, so the agent reads this now, not when it ends.
+      chat.steerSignal.abort();
       this.postSteering(chat);
     } else {
       // The run ended while the message was being prepared: it starts the next one.
@@ -1007,6 +1088,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** Removes and returns the messages waiting for the chat's run. */
   private takeSteering(chat: ChatRun): { run: Run; content: ChatMessage['content'] }[] {
     const taken = chat.steering;
+    if (chat.steerSignal.signal.aborted) chat.steerSignal = new AbortController();
     if (taken.length === 0) return [];
     chat.steering = [];
     this.postSteering(chat);
@@ -1112,6 +1194,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         : { files: [], block: '' };
     const environment = [envInfo ? formatEnvironment(envInfo) : '', retrieved.block].filter(Boolean).join('\n');
     session.history.push({ role: 'user', content: buildUserContent(run.text, parts, environment, run.images, run.files) });
+    session.running = true;
+    this.saveProgress(chat);
     const pruned = pruneAttachments(session.history);
     if (!isRetry && !run.shown) this.recordUserMessage(session, run);
     // Saved now, not when the run ends, so the chat is in the history list while it works and can be
@@ -1188,7 +1272,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     // Messages sent while this run worked that it has read, so Retry can repeat them too.
     const steered: Run[] = [];
-    let pausedFor: 'steps' | 'time' | 'stuck' | undefined;
+    let pausedFor: Exclude<PauseReason, 'stopped' | 'interrupted'> | undefined;
     let pausedSteps = 0;
     const pausedText = { steps: 'It used all of its steps. Open the chat to continue.', time: 'It reached the time limit. Open the chat to continue.', stuck: 'It kept repeating one action. Open the chat to guide it.' };
     this.logger.info(`run start: model=${model} api=${openai ? 'openai' : 'anthropic'} plan=${run.plan} tools=${registry.size} retry=${isRetry}`);
@@ -1240,6 +1324,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                   read: (id, since) => this.processes.read(id, since),
                   stop: (id) => this.processes.stop(id),
                   list: () => this.processes.list(),
+                  adopt: (child, command, output, startedAt) => this.processes.adopt(child, command, root, session.id, output, startedAt),
+                  write: (id, text) => this.processes.write(id, text),
+                  restart: (id) => this.processes.restart(id),
                 }
               : undefined,
           },
@@ -1255,10 +1342,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               pausedSteps = event.steps;
             }
             this.onAgentEvent(session, event);
+            if (event.type === 'tool_update' && event.status !== 'running' && event.status !== 'pending') this.saveProgress(chat);
           },
           onFileChange: (change) => this.logChange(session, change),
           isAutoApproved: autoApprove,
           requestApproval: (request) => this.askApproval(chat, request, abort.signal),
+          interrupt: () => chat.steerSignal.signal,
           takeMessages: () =>
             this.takeSteering(chat).map(({ run, content }) => {
               steered.push(run);
@@ -1281,6 +1370,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (!this.handedOver(chat, abort)) {
           chat.lastRun = undefined;
           this.postFor(session, { type: 'streamEnd' });
+          // Stopped by the user: offer to pick up where it stopped, as after a pause.
+          if (!chat.deleted && session.history.length > turnStart) {
+            chat.ended = { kind: 'paused', reason: 'stopped', steps: 0 };
+            this.postFor(session, { type: 'budgetReached', reason: 'stopped', steps: 0 });
+          }
         }
       } else {
         // Drop the failed turn from the model's history so Retry starts clean.
@@ -1295,6 +1389,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
     } finally {
       this.flushDeltas();
+      clearTimeout(this.progressSaves.get(session.id));
+      this.progressSaves.delete(session.id);
       // Pick up the files this run changed, so the next message's search sees them.
       if (root && settings.retrieveContext) void this.retriever.warm(root);
       if (chat.abort === abort) {
@@ -1309,13 +1405,32 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         chat.pendingTools.clear();
         if (chat.ended && session !== this.session) chat.unread = true;
       }
+      // Still set only if a newer run of this chat has taken over.
+      session.running = !!chat.abort;
       // A deleted chat must not come back because its run saved it.
-      if (!chat.deleted) await this.store.save(session, session === this.session);
+      if (!chat.deleted) await this.store.save(session, session === this.session).catch((error) => this.logger.error(`could not save the chat: ${describeError(error)}`));
       this.postSessions();
       this.postCheckpoint();
       this.postChatChanges();
       this.postTasks();
     }
+  }
+
+  /**
+   * Saves a working chat soon, at most every {@link PROGRESS_SAVE_MS}, so closing or reloading the
+   * window mid-run keeps what it has done so far (and the chat can be continued after).
+   */
+  private saveProgress(chat: ChatRun): void {
+    const { session } = chat;
+    if (this.progressSaves.has(session.id)) return;
+    this.progressSaves.set(
+      session.id,
+      setTimeout(() => {
+        this.progressSaves.delete(session.id);
+        if (chat.deleted || !chat.abort) return;
+        this.store.save(session, session === this.session).catch((error) => this.logger.error(`could not save progress: ${describeError(error)}`));
+      }, PROGRESS_SAVE_MS),
+    );
   }
 
   /** Records a failed run, so the error shows again when the chat is opened, and shows it if it is open now. */

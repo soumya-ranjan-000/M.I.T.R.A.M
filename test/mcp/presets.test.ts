@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseServers } from '../../src/mcp/config';
-import { MCP_PRESETS, buildEntry, findPreset } from '../../src/mcp/presets';
+import { MCP_PRESETS, buildEntry, findPreset, hasDesktopDisplay } from '../../src/mcp/presets';
 
 describe('the preset catalogue', () => {
   it('offers the servers the user asked for', () => {
@@ -104,5 +104,74 @@ describe('every preset produces a valid server', () => {
     const { servers } = parseServers({ github: buildEntry(findPreset('github')!, answers) }, {});
     expect(servers[0].transport).toBe('stdio');
     expect(servers[0].auth).toEqual({ kind: 'env', name: 'GITHUB_PERSONAL_ACCESS_TOKEN', format: '{key}' });
+  });
+});
+
+describe('choice fields', () => {
+  it('gives every choice field at least two options, each with a label', () => {
+    for (const preset of MCP_PRESETS) {
+      for (const field of preset.fields ?? []) {
+        if (field.kind !== 'choice') continue;
+        expect(field.choices?.length ?? 0).toBeGreaterThan(1);
+        for (const choice of field.choices!) expect(choice.label.trim()).not.toBe('');
+      }
+    }
+  });
+
+  it('only offers choices on fields that declare them', () => {
+    for (const preset of MCP_PRESETS) {
+      for (const field of preset.fields ?? []) {
+        if (field.choices) expect(field.kind).toBe('choice');
+      }
+    }
+  });
+});
+
+describe('the Playwright preset', () => {
+  const preset = () => findPreset('playwright')!;
+
+  // The bug this guards: left unset, Playwright runs headless on Linux whenever DISPLAY is
+  // missing, and the user never learns why no window appeared.
+  it('states the browser mode outright instead of letting the server guess', () => {
+    const headed = buildEntry(preset(), { headless: 'false' });
+    expect(headed.env?.PLAYWRIGHT_MCP_HEADLESS).toBe('false');
+
+    const hidden = buildEntry(preset(), { headless: 'true' });
+    expect(hidden.env?.PLAYWRIGHT_MCP_HEADLESS).toBe('true');
+  });
+
+  it('offers a visible window as the first choice, flagged as needing a display', () => {
+    const field = preset().fields!.find((f) => f.id === 'headless')!;
+    expect(field.kind).toBe('choice');
+    expect(field.choices![0].value).toBe('false');
+    expect(field.choices![0].requiresDisplay).toBe(true);
+    // The hidden option must not demand a display, or it could never be offered on a server.
+    expect(field.choices![1].requiresDisplay).toBeFalsy();
+  });
+
+  it('pins the viewport, so screenshots do not depend on the machine', () => {
+    expect(buildEntry(preset(), { headless: 'false' }).args).toContain('--viewport-size');
+    expect(buildEntry(preset(), { headless: 'false' }).args).toContain('1280x720');
+  });
+
+  it('keeps the persistent profile, so a sign-in done once survives', () => {
+    expect(buildEntry(preset(), { headless: 'false' }).args).not.toContain('--isolated');
+  });
+});
+
+describe('hasDesktopDisplay', () => {
+  it('needs DISPLAY on Linux, where a headed Chromium needs an X server', () => {
+    expect(hasDesktopDisplay('linux', { DISPLAY: ':0' })).toBe(true);
+    expect(hasDesktopDisplay('linux', {})).toBe(false);
+  });
+
+  // A Wayland session without XWayland has no DISPLAY, and Playwright's Chromium is an X11 client.
+  it('does not accept WAYLAND_DISPLAY on its own', () => {
+    expect(hasDesktopDisplay('linux', { WAYLAND_DISPLAY: 'wayland-0' })).toBe(false);
+  });
+
+  it('assumes a display on macOS and Windows', () => {
+    expect(hasDesktopDisplay('darwin', {})).toBe(true);
+    expect(hasDesktopDisplay('win32', {})).toBe(true);
   });
 });

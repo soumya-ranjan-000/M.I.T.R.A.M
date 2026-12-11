@@ -140,3 +140,121 @@ describe('background process tools', () => {
     expect(tracker.unverifiedFiles()).toEqual(['a.ts']);
   });
 });
+
+describe('long-running foreground commands', () => {
+  const registry = createDefaultRegistry();
+  const fullPort = (m: ProcessManager, owner: string): ProcessPort => ({
+    ...portFor(m, owner),
+    adopt: (child, command, output, startedAt) => m.adopt(child, command, cwd, owner, output, startedAt),
+    write: (id, text) => m.write(id, text),
+    restart: (id) => m.restart(id),
+  });
+  const ctxWith = (port: ProcessPort | undefined, extra: Partial<ToolContext> = {}): ToolContext => ({
+    root: cwd,
+    signal: new AbortController().signal,
+    files: nodeFilePort,
+    processes: port,
+    ...extra,
+  });
+  const run = (name: string, input: unknown, ctx: ToolContext) => registry.get(name)!.run(input, ctx);
+
+  it('moves a command that turns out to be a server to the background instead of waiting for it', async () => {
+    manager = new ProcessManager();
+    const started = Date.now();
+    const out = await run('run_command', { command: 'echo "Listening on http://localhost:5173"; sleep 30' }, ctxWith(fullPort(manager, 'c')));
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(out).toMatch(/server or watcher.*process p1/);
+    expect(out).toContain('Listening on http://localhost:5173');
+    expect(manager.get('p1')).toMatchObject({ status: 'running', owner: 'c' });
+    // What it printed before the move is kept with the process.
+    expect(manager.read('p1')!.text).toContain('Listening on');
+    await manager.stop('p1');
+    expect(manager.get('p1')!.status).toBe('stopped');
+  });
+
+  it('gives way when the user sends a message, leaving the command running', async () => {
+    manager = new ProcessManager();
+    const interrupt = new AbortController();
+    setTimeout(() => interrupt.abort(), 200);
+    const out = await run('run_command', { command: 'echo working; sleep 30' }, ctxWith(fullPort(manager, 'c'), { interrupt: interrupt.signal }));
+    expect(out).toMatch(/A new message arrived.*process p1/s);
+    expect(manager.get('p1')!.status).toBe('running');
+  });
+
+  it('still lets a quick command finish normally when a message arrives', async () => {
+    manager = new ProcessManager();
+    const interrupt = new AbortController();
+    interrupt.abort();
+    const out = await run('run_command', { command: 'echo quick' }, ctxWith(fullPort(manager, 'c'), { interrupt: interrupt.signal }));
+    expect(out).toBe('exit code 0\nquick');
+    expect(manager.list()).toEqual([]);
+  });
+
+  it('kills at a time the model chose, rather than moving the command', async () => {
+    manager = new ProcessManager();
+    const out = await run('run_command', { command: 'echo "Listening on x"; sleep 30', timeout_seconds: 1 }, ctxWith(fullPort(manager, 'c')));
+    expect(out).toMatch(/^Timed out after 1s and was killed/);
+    expect(manager.list()).toEqual([]);
+  });
+
+  it('kills a command it cannot move: no process port', async () => {
+    const interrupt = new AbortController();
+    interrupt.abort();
+    const out = await run('run_command', { command: 'echo hi; sleep 30', timeout_seconds: 1 }, ctxWith(undefined, { interrupt: interrupt.signal }));
+    expect(out).toMatch(/^Timed out after 1s/);
+  });
+
+  it('waits for output matching a pattern instead of polling', async () => {
+    manager = new ProcessManager();
+    const port = fullPort(manager, 'c');
+    manager.start('echo booting; sleep 0.5; echo "compiled, ready"; sleep 30', cwd, 'c');
+    const started = Date.now();
+    const out = await run('read_process_output', { id: 'p1', wait_seconds: 10, until: 'ready' }, ctxWith(port));
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(out).toContain('[stopped waiting: its output matched ready]');
+    expect(out).toContain('compiled, ready');
+  });
+
+  it('stops waiting when the process ends, when time runs out, or when the user sends a message', async () => {
+    manager = new ProcessManager();
+    const port = fullPort(manager, 'c');
+    manager.start('sleep 0.3; echo done', cwd, 'c');
+    expect(await run('read_process_output', { id: 'p1', wait_seconds: 10, until: 'never' }, ctxWith(port))).toContain('[stopped waiting: it ended]');
+
+    manager.start('sleep 30', cwd, 'c');
+    expect(await run('read_process_output', { id: 'p2', wait_seconds: 1 }, ctxWith(port))).toContain('[stopped waiting: the wait ran out]');
+
+    const interrupt = new AbortController();
+    setTimeout(() => interrupt.abort(), 100);
+    const started = Date.now();
+    const out = await run('read_process_output', { id: 'p2', wait_seconds: 60 }, ctxWith(port, { interrupt: interrupt.signal }));
+    expect(out).toContain('[stopped waiting: a new message arrived]');
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('rejects an invalid until pattern with a clear error', async () => {
+    manager = new ProcessManager();
+    manager.start('sleep 30', cwd, 'c');
+    await expect(run('read_process_output', { id: 'p1', wait_seconds: 1, until: '(' }, ctxWith(fullPort(manager, 'c')))).rejects.toThrow(/until is not a valid/);
+  });
+
+  it('types into a process and restarts it', async () => {
+    manager = new ProcessManager();
+    const port = fullPort(manager, 'c');
+    manager.start('read line; echo "got $line"; sleep 30', cwd, 'c');
+    expect(await run('write_process_input', { id: 'p1', text: 'hello\n' }, ctxWith(port))).toMatch(/Sent "hello\\n" to p1/);
+    await until(() => manager.read('p1')!.text.includes('got hello'));
+    expect(await run('restart_process', { id: 'p1' }, ctxWith(port))).toMatch(/^Restarted p1/);
+    expect(manager.read('p1')!.text).toBe('');
+    expect(manager.get('p1')!.status).toBe('running');
+  });
+
+  it('needs approval to type into or restart a process, unless prompts are skipped', () => {
+    for (const name of ['write_process_input', 'restart_process']) {
+      expect(registry.get(name)!.requiresApproval).toBe(true);
+      const base = { skipApprovalPrompts: false, autoApproveEdits: false, autoApproveSafeCommands: false, autoApproveCommands: [], allowedCommands: [] };
+      expect(isAutoApproved(name, { id: 'p1' }, base, new Set())).toBe(false);
+      expect(isAutoApproved(name, { id: 'p1' }, { ...base, skipApprovalPrompts: true }, new Set())).toBe(true);
+    }
+  });
+});

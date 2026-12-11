@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Board } from '../webview/protocol';
+import type { ChildProcess } from 'node:child_process';
 import type { ProcessInfo, ProcessOutput } from './processes';
 
 export interface FilePort {
@@ -18,6 +19,12 @@ export interface ProcessPort {
   read(id: string, since?: number): ProcessOutput | undefined;
   stop(id: string): Promise<boolean>;
   list(): ProcessInfo[];
+  /** Takes over a running foreground command, so it carries on in the background. */
+  adopt?(child: ChildProcess, command: string, output: string, startedAt: number): ProcessInfo;
+  /** Sends text to a process's input. False if it is not running or takes no input. */
+  write?(id: string, text: string): boolean;
+  /** Runs the process's command again under the same id. */
+  restart?(id: string): Promise<ProcessInfo | undefined>;
 }
 
 /** Read and write access to the agent's board for the current chat. */
@@ -45,6 +52,12 @@ export interface ToolContext {
   subagents?: SubagentRunner;
   /** Background processes. Not set where they are not available, e.g. in tests and evals. */
   processes?: ProcessPort;
+  /**
+   * Aborts when the user sends a message while the call runs. A call that waits a long time (a
+   * command, a wait for output) should then hand back control, leaving its work running if it
+   * can, so the agent reads the message now rather than after the wait.
+   */
+  interrupt?: AbortSignal;
 }
 
 /** read-only: explore and report. implement: may also edit files and run commands. */

@@ -35,7 +35,9 @@ export function isAutoApproved(
   }
 
   if (settings.skipApprovalPrompts) {
-    if (toolName === 'edit_file' || toolName === 'create_file' || toolName === 'stop_process') return true;
+    if (toolName === 'edit_file' || toolName === 'create_file') return true;
+    // Managing a process the agent already started: no new command runs.
+    if (toolName === 'stop_process' || toolName === 'restart_process' || toolName === 'write_process_input') return true;
     if (toolName === 'run_command') {
       return !!String((input as { command?: unknown } | null)?.command ?? '').trim();
     }

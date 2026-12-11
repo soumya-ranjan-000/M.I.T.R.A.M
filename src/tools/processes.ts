@@ -78,6 +78,24 @@ export class ProcessManager {
     return { ...info };
   }
 
+  /**
+   * Takes over a command that is already running, e.g. a foreground command that ran past its
+   * time or that the user interrupted, so it keeps going in the background instead of being
+   * killed. `output` is what it printed so far. Not counted against the running limit: refusing
+   * would mean killing work the user is waiting for.
+   */
+  adopt(child: ChildProcess, command: string, cwd: string, owner: string, output: string, startedAt = Date.now()): ProcessInfo {
+    const info: ProcessInfo = { id: `p${this.nextId++}`, command, cwd, owner, status: 'running', exitCode: null, startedAt };
+    const entry: Entry = { info, buffer: '', total: 0 };
+    this.entries.set(info.id, entry);
+    if (output) this.append(entry, output);
+    this.attach(entry, child);
+    this.emit({ type: 'start', info: { ...info } });
+    // It may have exited between the caller's last look and now.
+    if (child.exitCode !== null || child.signalCode !== null) this.finish(entry, child, child.exitCode);
+    return { ...info };
+  }
+
   private spawn(entry: Entry): void {
     const { info } = entry;
     const child = spawn(info.command, {
@@ -88,6 +106,10 @@ export class ProcessManager {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, CI: '1', PAGER: 'cat', GIT_PAGER: 'cat' },
     });
+    this.attach(entry, child);
+  }
+
+  private attach(entry: Entry, child: ChildProcess): void {
     entry.child = child;
     const append = (chunk: Buffer) => this.append(entry, chunk.toString('utf8'));
     child.stdout?.on('data', append);

@@ -6,6 +6,7 @@ import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotoc
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import * as os from 'node:os';
+import { ProfileClaim, claimProfile, needsOwnProfile } from './browserProfile';
 import { McpServerConfig, describeServer, formatAuthValue } from './config';
 import { OAuthHost, McpOAuthProvider, SignInRequired, startOAuthCallback } from './oauth';
 import { normalizeServerArgs } from './paths';
@@ -69,6 +70,43 @@ export interface McpClientDeps {
   oauth?: OAuthHost;
   /** Replaces the sign-in timeout, for tests. */
   signInTimeoutMs?: number;
+  /**
+   * Where Playwright servers get a browser profile of their own, one per window. Without it they use
+   * Playwright's shared default, which only one VS Code window at a time can use.
+   */
+  browserProfilesDir?: string;
+}
+
+/**
+ * Variables that tell a child process how to reach the user's desktop session. They matter because
+ * a GUI server reads them to decide whether it has a screen at all: Playwright, for one, launches
+ * Chromium headless on Linux whenever `DISPLAY` is unset, so a browser server spawned without
+ * these opens no window and the user cannot see or touch it.
+ *
+ * Each one names a display, a socket directory or a session type. None is a credential, which is
+ * why they can be passed on when the rest of the agent's environment is not. `DBUS_SESSION_BUS_ADDRESS`
+ * is deliberately absent: it would reach the session bus, and with it the keyring, which a browser
+ * does not need to show a window. A server that wants it can ask for it in its own `env`.
+ */
+export const DISPLAY_ENV_VARS = ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'XDG_SESSION_TYPE'] as const;
+
+/**
+ * The environment for a local server, in order of precedence: the SDK's safe defaults, the desktop
+ * session, then the user's own `env` and the API key, which win over both. Pure, so the exact key
+ * set can be asserted in a test rather than inferred from a spawned process.
+ */
+export function stdioEnvironment(parts: {
+  defaults: Record<string, string>;
+  parent: Record<string, string | undefined>;
+  config: Record<string, string>;
+  auth: Record<string, string>;
+}): Record<string, string> {
+  const display: Record<string, string> = {};
+  for (const name of DISPLAY_ENV_VARS) {
+    const value = parts.parent[name];
+    if (value !== undefined) display[name] = value;
+  }
+  return { ...parts.defaults, ...display, ...parts.config, ...parts.auth };
 }
 
 /** The message shown when a server needs a key that has not been set. */
@@ -109,6 +147,8 @@ async function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promi
 export class McpClient implements McpToolCaller {
   private client?: Client;
   private transport?: Transport;
+  /** The browser profile this server was started with, held until it stops. */
+  private profile?: ProfileClaim;
   private connecting?: Promise<void>;
   private state: McpStatus;
   private lastError?: string;
@@ -248,20 +288,36 @@ export class McpClient implements McpToolCaller {
     return tail && !message.includes(tail) ? `${message} — ${tail.slice(0, 200)}` : message;
   }
 
+  /**
+   * A browser profile for a Playwright server, so that several VS Code windows can each drive a
+   * browser at once instead of fighting over Playwright's single default profile. See `browserProfile`.
+   */
+  private profileArgs(args: string[]): string[] {
+    const root = this.deps.browserProfilesDir;
+    if (!root || !needsOwnProfile({ command: this.config.command, args, env: this.config.env })) return [];
+    this.profile ??= claimProfile(root);
+    if (!this.profile) {
+      this.deps.log?.(`mcp ${this.id}: no free browser profile, using Playwright's default`);
+      return [];
+    }
+    return ['--user-data-dir', this.profile.dir];
+  }
+
   private buildTransport(key: string | undefined, authProvider?: OAuthClientProvider): Transport {
     const { config } = this;
     const authHeader = config.auth?.kind === 'header' && key ? { [config.auth.name]: formatAuthValue(config.auth, key) } : {};
 
     if (config.transport === 'stdio') {
       const authEnv = config.auth?.kind === 'env' && key ? { [config.auth.name]: formatAuthValue(config.auth, key) } : {};
+      // Paths pasted on Windows (quotes, a trailing backslash, a lower-case drive) or written with
+      // `~` are put in the form the server expects, since no shell is involved to do it.
+      const args = normalizeServerArgs(config.args, { platform: process.platform, home: os.homedir(), env: process.env });
       const transport = new StdioClientTransport({
         command: config.command!,
-        // Paths pasted on Windows (quotes, a trailing backslash, a lower-case drive) or written with
-        // `~` are put in the form the server expects, since no shell is involved to do it.
-        args: normalizeServerArgs(config.args, { platform: process.platform, home: os.homedir(), env: process.env }),
-        // Only the variables the server needs, plus the safe defaults: the agent's own
-        // environment may hold credentials for unrelated services.
-        env: { ...getDefaultEnvironment(), ...config.env, ...authEnv },
+        args: [...args, ...this.profileArgs(args)],
+        // Only the variables the server needs, plus the safe defaults and the desktop session:
+        // the agent's own environment may hold credentials for unrelated services.
+        env: stdioEnvironment({ defaults: getDefaultEnvironment(), parent: process.env, config: config.env, auth: authEnv }),
         stderr: 'pipe',
       });
       transport.stderr?.on('data', (chunk: Buffer) => {
@@ -320,6 +376,9 @@ export class McpClient implements McpToolCaller {
     } catch {
       // Nothing more we can do.
     }
+    // Only once the server, and with it the browser, has been told to stop.
+    this.profile?.release();
+    this.profile = undefined;
   }
 
   /** A line for the log or the MCP panel. Contains no secrets. */

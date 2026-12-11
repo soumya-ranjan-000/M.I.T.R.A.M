@@ -3,6 +3,19 @@
 
 import type { McpServerEntry } from './McpConfigStore';
 
+/** One option of a `choice` field. */
+export interface PresetChoice {
+  /** What the answer becomes, e.g. `"false"` for an environment variable the server reads. */
+  value: string;
+  label: string;
+  detail?: string;
+  /**
+   * This option only works where the machine has a desktop display, so the wizard warns before
+   * writing it on a machine without one. A visible browser is the case that matters.
+   */
+  requiresDisplay?: boolean;
+}
+
 /** A value the user must supply before a preset can be used. */
 export interface PresetField {
   /** Where the answer goes: an argument placeholder, or an env/header value. */
@@ -11,8 +24,13 @@ export interface PresetField {
   placeholder?: string;
   /** Shown under the prompt, e.g. where to create the token. */
   hint?: string;
-  /** A folder: the wizard suggests the workspace and writes it in this platform's form. */
-  kind?: 'directory';
+  /**
+   * A folder: the wizard suggests the workspace and writes it in this platform's form.
+   * A choice: the wizard offers `choices` instead of a text box.
+   */
+  kind?: 'directory' | 'choice';
+  /** The options for `kind: 'choice'`. The first is the default. */
+  choices?: PresetChoice[];
 }
 
 export interface McpPreset {
@@ -40,7 +58,31 @@ export const MCP_PRESETS: McpPreset[] = [
     id: 'playwright',
     label: 'Playwright',
     description: 'Drive a real browser: navigate, click, type, read pages and take screenshots.',
-    entry: { command: 'npx', args: ['-y', '@playwright/mcp@latest'] },
+    entry: {
+      command: 'npx',
+      // A fixed viewport, so screenshots and page layout do not depend on the machine.
+      args: ['-y', '@playwright/mcp@latest', '--viewport-size', '1280x720'],
+      // Said outright rather than left to the server to guess. Left unset, Playwright runs headless
+      // on Linux whenever DISPLAY is missing, so the user silently loses the window they asked for;
+      // set, a browser that cannot open a window fails loudly instead, which is the better failure.
+      env: { PLAYWRIGHT_MCP_HEADLESS: '{headless}' },
+    },
+    fields: [
+      {
+        id: 'headless',
+        label: 'How should the browser run?',
+        kind: 'choice',
+        choices: [
+          {
+            value: 'false',
+            label: 'Visible window',
+            detail: 'Watch the agent work, and sign in to sites yourself. Needs a desktop session.',
+            requiresDisplay: true,
+          },
+          { value: 'true', label: 'Headless', detail: 'No window at all. For a server, or when you never need to see the page.' },
+        ],
+      },
+    ],
   },
   {
     id: 'github',
@@ -106,6 +148,16 @@ export const MCP_PRESETS: McpPreset[] = [
     },
   },
 ];
+
+/**
+ * Whether a headed browser could open here. On Linux that needs an X server, which XWayland
+ * provides on a Wayland desktop; macOS and Windows always have one. Chromium also needs the
+ * credentials in `XAUTHORITY` where the display is XWayland's, but that is the child environment's
+ * job, not this check's: see `DISPLAY_ENV_VARS`.
+ */
+export function hasDesktopDisplay(platform: string, env: Record<string, string | undefined>): boolean {
+  return platform !== 'linux' || !!env.DISPLAY;
+}
 
 /** The preset with this id, if any. */
 export function findPreset(id: string): McpPreset | undefined {

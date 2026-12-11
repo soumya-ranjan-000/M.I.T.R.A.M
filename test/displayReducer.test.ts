@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent } from '../src/webview/displayReducer';
+import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent, settleInterrupted } from '../src/webview/displayReducer';
 import type { DisplayMessage } from '../src/webview/protocol';
 
 describe('applyHostEvent', () => {
@@ -82,5 +82,25 @@ describe('applyHostEvent', () => {
     let m = applyHostEvent([], { type: 'toolStart', id: 't', name: 'edit_file', summary: 'Edit a', status: 'pending' });
     m = applyHostEvent(m, { type: 'toolWarning', id: 't', text: 'Another chat changed this file.' });
     expect(m[0]).toMatchObject({ warning: 'Another chat changed this file.' });
+  });
+});
+
+describe('settleInterrupted', () => {
+  it('stops the spinners of calls a reload cut off, including a sub-agent\'s, and leaves finished ones alone', () => {
+    const messages: DisplayMessage[] = [
+      { role: 'user', text: 'go' },
+      { role: 'tool', id: 'a', name: 'read_file', summary: 'Read', status: 'ok', output: 'x' },
+      { role: 'tool', id: 'b', name: 'run_command', summary: 'Run', status: 'running', output: 'partial' },
+      { role: 'tool', id: 'c', name: 'delegate_task', summary: 'Task', status: 'ok', steps: [{ id: 'd', name: 'edit_file', summary: 'Edit', status: 'pending' }] },
+    ];
+    const settled = settleInterrupted(messages);
+    expect(settled[1]).toBe(messages[1]);
+    expect(settled[2]).toMatchObject({ status: 'error', output: expect.stringMatching(/^partial\n\nInterrupted/) });
+    expect((settled[3] as any).steps[0]).toMatchObject({ status: 'error', output: expect.stringMatching(/^Interrupted/) });
+  });
+
+  it('returns the same array when nothing was cut off', () => {
+    const messages: DisplayMessage[] = [{ role: 'assistant', text: 'hi' }];
+    expect(settleInterrupted(messages)).toBe(messages);
   });
 });

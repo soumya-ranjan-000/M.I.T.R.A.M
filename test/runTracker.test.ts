@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyBoard } from '../src/agent/board';
-import { RunTracker, isVerificationCommand } from '../src/agent/runTracker';
+import { RunTracker, isVerificationCommand, normalizeOutput } from '../src/agent/runTracker';
 import type { Board } from '../src/webview/protocol';
 
 const board = (...tasks: [string, Board['tasks'][number]['status']][]): Board => ({
@@ -148,5 +148,40 @@ describe('RunTracker: repeated actions', () => {
     t.record('edit_file', { path: 'a', old_string: 'x' }, 'error', 'nope');
     t.record('edit_file', { old_string: 'x', path: 'a' }, 'error', 'nope');
     expect(t.record('edit_file', { path: 'a', old_string: 'x' }, 'error', 'nope')).toBe('warn');
+  });
+});
+
+describe('telling a loop from progress', () => {
+  it('ignores timings, clock times and long ids when comparing results', () => {
+    expect(normalizeOutput('exit code 1\nFAIL a.test.ts\nDuration 2.43s (at 10:41:07)')).toBe(normalizeOutput('exit code 1\nFAIL a.test.ts\nDuration 3.1s (at 10:42:55)'));
+    expect(normalizeOutput('\x1b[31mError\x1b[0m in build 4f9c2ab1d')).toBe(normalizeOutput('Error in build 77ae0c91f'));
+    expect(normalizeOutput('server on port 51234 pid 98123')).toBe(normalizeOutput('server on port 50111 pid 77001'));
+  });
+
+  it('keeps counts and line numbers, so fewer failures reads as progress', () => {
+    expect(normalizeOutput('5 failing')).not.toBe(normalizeOutput('4 failing'));
+    expect(normalizeOutput('src/a.ts:12 error')).not.toBe(normalizeOutput('src/a.ts:40 error'));
+  });
+
+  it('stops a test run that keeps failing the same way, though its timing differs each time', () => {
+    const t = new RunTracker();
+    const verdicts = [1, 2, 3, 4, 5].map((i) => t.record('run_command', { command: 'npm test' }, 'ok', `exit code 1\nFAIL x\nTime: ${i}.${i}2s`));
+    expect(verdicts).toEqual(['ok', 'ok', 'warn', 'warn', 'stop']);
+  });
+
+  it('warns, then stops, when different calls keep failing with the same error', () => {
+    const t = new RunTracker();
+    const verdicts = [1, 2, 3, 4, 5, 6].map((i) =>
+      t.record('edit_file', { path: 'a.ts', old_string: `attempt ${i}` }, 'error', 'old_string was not found in a.ts.'),
+    );
+    expect(verdicts).toEqual(['ok', 'ok', 'warn', 'warn', 'warn', 'stop']);
+  });
+
+  it('starts counting again after a call succeeds or fails differently', () => {
+    const t = new RunTracker();
+    t.record('edit_file', { old_string: 'a' }, 'error', 'not found');
+    t.record('edit_file', { old_string: 'b' }, 'error', 'not found');
+    t.record('read_file', { path: 'a.ts' }, 'ok', 'contents');
+    expect(t.record('edit_file', { old_string: 'c' }, 'error', 'not found')).toBe('ok');
   });
 });

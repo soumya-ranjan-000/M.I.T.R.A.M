@@ -599,3 +599,60 @@ describe('runAgent', () => {
     });
   });
 });
+
+describe('runAgent steering', () => {
+  it('skips calls not yet started once the user sends a message, and lets the model read it', async () => {
+    await fs.writeFile(path.join(tmp, 'steer.txt'), 'one');
+    let steer = new AbortController();
+    const waiting: ChatMessage[] = [];
+    const { options, history } = setup(
+      [
+        [
+          use('e1', 'edit_file', { path: 'steer.txt', old_string: 'one', new_string: 'two' }),
+          use('e2', 'edit_file', { path: 'steer.txt', old_string: 'two', new_string: 'three' }),
+          stop('tool_use'),
+        ],
+        [text('ok, stopping'), stop('end_turn')],
+      ],
+      {
+        isAutoApproved: () => true,
+        // The user writes while the first edit runs.
+        onFileChange: () => {
+          waiting.push({ role: 'user', content: 'wait, leave it at two' });
+          steer.abort();
+        },
+        takeMessages: () => {
+          if (steer.signal.aborted) steer = new AbortController();
+          return waiting.splice(0);
+        },
+        interrupt: () => steer.signal,
+      },
+    );
+    await runAgent(options);
+    expect(await fs.readFile(path.join(tmp, 'steer.txt'), 'utf8')).toBe('two');
+    const results = history.find((m) => Array.isArray(m.content) && (m.content as any[]).some((b) => b.type === 'tool_result')) as ChatMessage;
+    const second = (results.content as any[]).find((b) => b.tool_use_id === 'e2');
+    expect(second).toMatchObject({ is_error: true, content: expect.stringMatching(/^Not run: the user sent a new message/) });
+    // The message comes straight after the results, before the model's next turn.
+    const i = history.indexOf(results);
+    expect(history[i + 1]).toEqual({ role: 'user', content: 'wait, leave it at two' });
+  });
+
+  it('hands the interrupt to the tools of this loop only', async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const registry = createDefaultRegistry();
+    registry.register({ ...registry.get('list_dir')!, run: async (_i, ctx) => (seen.push(ctx.interrupt), 'x') });
+    const signal = new AbortController().signal;
+    const { options } = setup([[use('l', 'list_dir', {}), stop('tool_use')], [stop('end_turn')]], { registry, interrupt: () => signal });
+    options.ctx = { ...options.ctx, interrupt: new AbortController().signal };
+    await runAgent(options);
+    expect(seen).toEqual([signal]);
+
+    // A loop with no interrupt of its own (a sub-agent) must not pass on one it inherited.
+    seen.length = 0;
+    const sub = setup([[use('l', 'list_dir', {}), stop('tool_use')], [stop('end_turn')]], { registry });
+    sub.options.ctx = { ...sub.options.ctx, interrupt: signal };
+    await runAgent(sub.options);
+    expect(seen).toEqual([undefined]);
+  });
+});

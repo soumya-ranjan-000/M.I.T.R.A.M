@@ -19,6 +19,8 @@ export interface Session {
   board?: Board;
   /** Files the agent changed in this chat. Their earlier content is kept by ChatChangeStore. */
   changes?: ChatChangeEntry[];
+  /** A run was working when this was saved. Still set on load means the window closed mid-run. */
+  running?: boolean;
 }
 
 interface Persisted {
