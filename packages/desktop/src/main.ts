@@ -40,10 +40,12 @@ function createWindow(): BrowserWindow {
      *
      * `standalone.css` sets `color-scheme: light dark` and builds every colour with
      * `light-dark()`, so with no theme class the page follows the system preference. A hardcoded
-     * dark background therefore painted dark grey and then flipped to white on a light-mode
-     * machine — the flash `backgroundColor` exists to prevent, pointing the wrong way. The two
-     * values here are `--vscode-editor-background` from that file, which is the one this
-     * briefly stands in for.
+     * value is therefore right only by luck: on a machine whose preference is the other way it
+     * paints one colour and then flips to the other, which is the flash `backgroundColor` exists
+     * to prevent, pointing backwards.
+     *
+     * The two values are `--vscode-editor-background` from that file, which is what this stands
+     * in for until the first paint.
      */
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f1f' : '#ffffff',
     webPreferences: {

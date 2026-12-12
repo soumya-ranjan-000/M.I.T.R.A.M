@@ -11,6 +11,23 @@ await page.waitForLoadState('domcontentloaded');
 // Give React a moment to mount and the host to answer `ready`.
 await page.waitForTimeout(2500);
 
+/** What the page thinks the colour scheme is, and what it paints. */
+const readTheme = () =>
+  page.evaluate(() => ({
+    prefersDark: matchMedia('(prefers-color-scheme: dark)').matches,
+    bg: getComputedStyle(document.body).backgroundColor,
+  }));
+
+/*
+ * Playwright emulates a colour scheme by default, which silently changes the thing being
+ * measured: connecting over CDP applied `prefers-color-scheme: light` to a window that was
+ * running dark, and this script dutifully reported the light value as fact. Clearing the
+ * override is what makes the reading the window's own rather than the tool's.
+ */
+const asEmulated = await readTheme();
+await page.emulateMedia({ colorScheme: null });
+const asReal = await readTheme();
+
 const result = await page.evaluate(() => {
   const buttons = [...document.querySelectorAll('button')].map((b) => b.textContent.trim()).filter(Boolean);
   const rail = document.querySelector('.app-rail');
@@ -37,11 +54,10 @@ const result = await page.evaluate(() => {
     railDisplay: rail ? getComputedStyle(rail).display : null,
     viewport: { w: window.innerWidth, h: window.innerHeight },
     bodyClass: document.body.className,
-    bg: getComputedStyle(document.body).backgroundColor,
   };
 });
 
-console.log(JSON.stringify(result, null, 2));
+console.log(JSON.stringify({ ...result, theme: { asEmulated, asReal } }, null, 2));
 // Into dist/, which is gitignored, so running this leaves the tree clean.
 await page.screenshot({ path: 'dist/window.png' });
 await browser.close();
