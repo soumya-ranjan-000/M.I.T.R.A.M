@@ -308,8 +308,118 @@ const diffViewMutations = [
   },
 ];
 
+/**
+ * The task list is what tells a user another chat needs them. Each of these makes it quietly
+ * wrong rather than broken: a chat that is working reported as finished, or a result that never
+ * goes away.
+ */
+const taskListMutations = [
+  {
+    what: 'a deleted chat is still listed while its run winds down',
+    edits: [{ find: `    if (chat.session.id === current.id || chat.deleted) continue;`, replace: `    if (chat.session.id === current.id) continue;` }],
+    expect: 'leaves out a deleted chat even while its run winds down',
+  },
+  {
+    what: 'how the last run ended is preferred over what this one is doing',
+    edits: [
+      {
+        find: `    if (chat.abort) {\n      if (chat.queuedForSlot) {`,
+        replace: `    if (chat.abort && !(chat.unread && ended)) {\n      if (chat.queuedForSlot) {`,
+      },
+    ],
+    expect: 'reports a live run from what it is doing, not from how the last one ended',
+  },
+  {
+    what: 'a result keeps being listed after it has been read',
+    edits: [{ find: `    } else if (chat.unread && ended) {`, replace: `    } else if (ended) {` }],
+    expect: 'drops a result once it has been read',
+  },
+  {
+    what: 'a run waiting for a free slot looks like one that is working',
+    edits: [{ find: `      if (chat.queuedForSlot) {`, replace: `      if (false) {` }],
+    expect: 'says why a run has not started yet',
+  },
+];
+
+const processListMutations = [
+  {
+    what: 'the open chat reads as deleted until it is saved',
+    edits: [
+      {
+        find: `    chat: titleOf(p.owner) ?? (p.owner === current.id ? current.title : 'a deleted chat'),`,
+        replace: `    chat: titleOf(p.owner) ?? 'a deleted chat',`,
+      },
+    ],
+    expect: 'falls back to the open chat',
+  },
+  {
+    what: "another chat's process looks like one started here",
+    edits: [{ find: `    mine: p.owner === current.id,`, replace: `    mine: true,` }],
+    expect: 'marks the processes this chat started',
+  },
+];
+
+const modelChoiceMutations = [
+  {
+    what: 'a model listed twice is offered twice',
+    edits: [
+      {
+        find: `  const names = [...new Set([current, settings.model, ...settings.models, ...settings.openai.models].filter(Boolean))];`,
+        replace: `  const names = [current, settings.model, ...settings.models, ...settings.openai.models].filter(Boolean);`,
+      },
+    ],
+    expect: 'offers each name once',
+  },
+  {
+    what: 'the settings model is offered before the one in use',
+    edits: [
+      {
+        find: `  const names = [...new Set([current, settings.model, ...settings.models, ...settings.openai.models].filter(Boolean))];`,
+        replace: `  const names = [...new Set([settings.model, current, ...settings.models, ...settings.openai.models].filter(Boolean))];`,
+      },
+    ],
+    expect: 'offers the model in use first',
+  },
+  {
+    what: 'the window is pinned to the settings model of the day it was chosen',
+    edits: [{ find: `  return chosen === settings.model ? undefined : chosen;`, replace: `  return chosen;` }],
+    expect: 'stores nothing when the choice matches the setting',
+  },
+];
+
+const fileSearchMutations = [
+  {
+    what: 'a folder match counts as a name match',
+    edits: [{ find: `  const base = (p: string) => p.slice(p.lastIndexOf('/') + 1).toLowerCase();`, replace: `  const base = (p: string) => p.toLowerCase();` }],
+    expect: 'prefers a match in the name over one in the folder',
+  },
+  {
+    what: 'a name that merely contains the query ranks as high as one that starts with it',
+    edits: [{ find: `  const rank = (p: string) => (base(p).startsWith(q) ? 0 : base(p).includes(q) ? 1 : 2);`, replace: `  const rank = (p: string) => (base(p).includes(q) ? 0 : 2);` }],
+    expect: 'prefers a name that starts with what was typed',
+  },
+  {
+    what: 'equally good matches come back in whatever order they were found',
+    edits: [{ find: `    .sort((a, b) => rank(a) - rank(b) || a.length - b.length)`, replace: `    .sort((a, b) => rank(a) - rank(b))` }],
+    expect: 'prefers the nearer file when matches are equally good',
+  },
+];
+
+const splitAttachmentsMutations = [
+  {
+    what: 'a file that could not be read is dropped without a word',
+    edits: [{ find: `    skipped: results.flatMap((r) => (r.kind === 'error' ? [r.reason] : [])),`, replace: `    skipped: [],` }],
+    expect: 'reports what was left out even when the rest worked',
+  },
+];
+
 const suites = [
   { target: 'packages/core/session/RunQueue.ts', tests: 'test/runQueue.test.ts', mutations: runQueueMutations },
+  { target: 'packages/core/session/taskList.ts', tests: 'test/sessionViews.test.ts', mutations: taskListMutations },
+  { target: 'packages/core/session/processList.ts', tests: 'test/sessionViews.test.ts', mutations: processListMutations },
+  { target: 'packages/core/session/modelChoice.ts', tests: 'test/sessionViews.test.ts', mutations: modelChoiceMutations },
+  { target: 'packages/core/session/fileSearch.ts', tests: 'test/sessionViews.test.ts', mutations: fileSearchMutations },
+  { target: 'packages/core/agent/fileReaders.ts', tests: 'test/sessionViews.test.ts', mutations: splitAttachmentsMutations },
   { target: 'packages/core/safety/autoApproval.ts', tests: 'test/autoApproval.test.ts', mutations: autoApprovalMutations },
   { target: 'packages/core/safety/approvalLedger.ts', tests: 'test/approvalLedger.test.ts', mutations: approvalLedgerMutations },
   { target: 'packages/core/mcp/addServerFlow.ts', tests: 'test/addServerFlow.test.ts', mutations: addServerFlowMutations },

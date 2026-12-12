@@ -14,6 +14,24 @@ const MAX_REPEAT = 1000;
 const newId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 const plural = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 
+/**
+ * Sorts what was read into what to attach and what to tell the user was left out.
+ *
+ * The three kinds are kept apart rather than dropping the failures quietly: a file the user
+ * picked and did not get is worth a word, even when the rest worked.
+ */
+export function splitAttachments(results: readonly ReadResult[]): {
+  images: RawImage[];
+  files: FileAttachment[];
+  skipped: string[];
+} {
+  return {
+    images: results.flatMap((r) => (r.kind === 'image' ? [r.image] : [])),
+    files: results.flatMap((r) => (r.kind === 'file' ? [r.file] : [])),
+    skipped: results.flatMap((r) => (r.kind === 'error' ? [r.reason] : [])),
+  };
+}
+
 /** Decides what an attached file is from its contents (never its extension) and reads it. */
 export function readAttachment(name: string, bytes: Buffer): ReadResult {
   const image = sniffImageType(bytes);

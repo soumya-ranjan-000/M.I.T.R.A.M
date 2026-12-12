@@ -278,12 +278,14 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   The rest of `run()` — registry and MCP assembly, retrieval, the system prompt, the checkpoint, the subagent runner, error and pause handling — stays in the host until 10.16 and 10.17 have thinned it further.
 
-- [~] **10.16** Approvals and the rest. **Partly done.** Only the approvals part moved:
+- [x] **10.16** Approvals and the rest. Finished in two passes.
   - `core/safety/approvalLedger.ts` — the tool calls waiting for the user's answer. A run is blocked while a call waits, so every request must settle **exactly once** and nothing may be left waiting for ever: a second answer (a double click, a stale message from the UI) is ignored, the waiter is removed before it is called, and stopping a run answers everything it was waiting on. 18 tests, five rules mutation-checked.
 
   Checkpoints and whole-chat revert turned out to need **no work at all** — `core/safety/checkpoints.ts` and `core/safety/chatChanges.ts` were already in core, and the host only holds a `Map` and calls them. Stop and continue are thin glue over the run queue and the abort controller, with nothing host-free left to lift.
 
-  Still in the host, for a later step: command-rule storage, the background-process panel state, the task list, model-selection state, attachment assembly, and `@`-mention search (`workspace.findFiles` → the existing `walkFiles`).
+  The second pass took the six items left over. Five had host-free logic worth moving: `core/session/taskList.ts` (`buildTaskList`, `SLOT_NOTE`), `core/session/processList.ts` (`buildProcessList`), `core/session/modelChoice.ts` (`modelOptions`, `modelToStore`), `core/session/fileSearch.ts` (`rankFileMatches`), and `splitAttachments` added to `core/agent/fileReaders.ts`. 34 tests, thirteen rules mutation-checked.
+
+  The sixth, command-rule storage, had **nothing to move**: `CommandRuleStore` has been in core since 10B, and what remains in the host is a notification and a quick pick over it.
 
 - [x] **10.17** The MCP add-server **flow** as a step machine over `PromptsPort`. Done whole, unlike the two steps before it, because every question the wizard asks goes through the port:
   - `core/mcp/addServerFlow.ts` — which question comes next, what counts as a valid answer, `freeId`, `buildEntry`. 41 tests, seven rules mutation-checked.

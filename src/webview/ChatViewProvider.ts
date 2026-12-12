@@ -14,7 +14,7 @@ import { Retrieval, Retriever } from '@mitram/core/agent/retrieve';
 import { resolveInWorkspace } from '@mitram/core/safety/workspaceGuard';
 import { pruneAttachments } from '@mitram/core/agent/attachments';
 import { repairToolPairs } from '@mitram/core/agent/contextManager';
-import { ReadResult, readAttachment } from '@mitram/core/agent/fileReaders';
+import { ReadResult, readAttachment, splitAttachments } from '@mitram/core/agent/fileReaders';
 import { buildSubagentPrompt, buildSystemPrompt } from '@mitram/core/agent/SystemPrompt';
 import { Slots, createSubagentRunner } from '@mitram/core/agent/subagents';
 import { usesOpenAI } from '@mitram/core/providers/OpenAIProvider';
@@ -63,8 +63,6 @@ import {
   MAX_UPLOAD_BYTES,
   PauseReason,
   ProcessAction,
-  ProcessView,
-  TaskView,
   WebviewToHost,
   isWebviewToHost,
 } from '@mitram/core/protocol';
@@ -77,9 +75,12 @@ import { createAutoApproval } from '@mitram/core/safety/autoApproval';
 import { ApprovalLedger } from '@mitram/core/safety/approvalLedger';
 import { addMcpServer as addMcpServerFlow } from '@mitram/core/mcp/addServerFlow';
 import { chatChangeView, loggedChangeView, proposedChangeView } from '@mitram/core/diff/diffView';
+import { SLOT_NOTE, buildTaskList } from '@mitram/core/session/taskList';
+import { buildProcessList } from '@mitram/core/session/processList';
+import { modelOptions, modelToStore } from '@mitram/core/session/modelChoice';
+import { rankFileMatches } from '@mitram/core/session/fileSearch';
 import { createEditorPort, createPromptsPort } from '../ports/vscodePorts';
 
-const SLOT_NOTE = 'Waiting for another chat to finish…';
 /** How often the list of chats working out of sight is refreshed while they work. */
 const TASKS_THROTTLE_MS = 500;
 
@@ -647,22 +648,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private sendTasks(): void {
-    const tasks: TaskView[] = [];
-    for (const chat of this.runs.values()) {
-      if (chat.session === this.session || chat.deleted) continue;
-      const { session, ended } = chat;
-      const base = { id: session.id, title: session.title, since: chat.startedAt };
-      if (chat.abort) {
-        const activity = describeActivity(session.display);
-        if (chat.queuedForSlot) tasks.push({ ...base, status: 'queued', label: SLOT_NOTE });
-        else tasks.push({ ...base, status: activity.waitingForUser ? 'waiting' : 'working', label: activity.label });
-      } else if (chat.unread && ended) {
-        if (ended.kind === 'error') tasks.push({ ...base, status: 'error', label: ended.message });
-        else if (ended.kind === 'paused') tasks.push({ ...base, status: 'paused', label: 'Paused: open the chat to continue' });
-        else tasks.push({ ...base, status: 'done', label: chat.plan ? 'Plan ready' : 'Finished' });
-      }
-    }
-    this.post({ type: 'tasks', tasks });
+    this.post({ type: 'tasks', tasks: buildTaskList(this.runs.values(), this.session) });
   }
 
   private async deleteSession(id: string): Promise<void> {
@@ -714,14 +700,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async pickModel(): Promise<void> {
     const settings = readSettings(this.config);
     const current = this.activeModel();
-    const names = [...new Set([current, settings.model, ...settings.models, ...settings.openai.models].filter(Boolean))];
     const items: vscode.QuickPickItem[] = [
-      ...names.map((label) => ({
-        label,
-        description: [label === current ? 'current' : label === settings.model ? 'from settings' : '', usesOpenAI(settings, label) ? 'OpenAI endpoint' : '']
-          .filter(Boolean)
-          .join(' · ') || undefined,
-      })),
+      ...modelOptions(settings, current).map(({ name, note }) => ({ label: name, description: note || undefined })),
       { label: '', kind: vscode.QuickPickItemKind.Separator },
       { label: OTHER_MODEL },
     ];
@@ -742,7 +722,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (!typed?.trim()) return;
       model = typed.trim();
     }
-    await this.state.update(MODEL_KEY, model === settings.model ? undefined : model);
+    await this.state.update(MODEL_KEY, modelToStore(settings, model));
     this.postModel();
   }
 
@@ -1254,9 +1234,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private deliverAttachments(results: ReadResult[]): void {
-    const images = results.flatMap((r) => (r.kind === 'image' ? [r.image] : []));
-    const files = results.flatMap((r) => (r.kind === 'file' ? [r.file] : []));
-    const skipped = results.flatMap((r) => (r.kind === 'error' ? [r.reason] : []));
+    const { images, files, skipped } = splitAttachments(results);
     if (skipped.length) void vscode.window.showWarningMessage(`M.I.T.R.A.M: Skipped ${skipped.join('; ')}.`);
     if (images.length || files.length) this.post({ type: 'attachmentsPicked', images, files });
   }
@@ -1517,17 +1495,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private postProcesses(): void {
-    const title = (owner: string) => this.store.get(owner)?.title ?? (owner === this.session.id ? this.session.title : 'a deleted chat');
-    const list: ProcessView[] = this.processes.list().map((p) => ({
-      id: p.id,
-      command: p.command,
-      status: p.status,
-      exitCode: p.exitCode,
-      startedAt: p.startedAt,
-      endedAt: p.endedAt,
-      chat: title(p.owner),
-      mine: p.owner === this.session.id,
-    }));
+    const list = buildProcessList(this.processes.list(), this.session, (owner) => this.store.get(owner)?.title);
     this.post({ type: 'processes', list });
   }
 
@@ -1711,15 +1679,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         files: uris.map((u) => vscode.workspace.asRelativePath(u, false)),
       };
     }
-    const q = query.toLowerCase();
-    const base = (p: string) => p.slice(p.lastIndexOf('/') + 1).toLowerCase();
-    return this.fileCache.files
-      .filter((p) => p.toLowerCase().includes(q))
-      .sort((a, b) => {
-        const rank = (p: string) => (base(p).startsWith(q) ? 0 : base(p).includes(q) ? 1 : 2);
-        return rank(a) - rank(b) || a.length - b.length;
-      })
-      .slice(0, 8);
+    return rankFileMatches(this.fileCache.files, query);
   }
 
   private getHtml(webview: vscode.Webview, distUri: vscode.Uri): string {
