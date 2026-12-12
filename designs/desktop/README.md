@@ -2,10 +2,10 @@
 
 Two folders, and the difference between them is the point.
 
-| | |
-|---|---|
-| **`current/`** | The UI as it is today, running outside VS Code. **The real shipped bundle.** |
-| **`proposed/`** | A desktop layout. **A hand-written mockup**, not the app. |
+|                 |                                                                              |
+| --------------- | ---------------------------------------------------------------------------- |
+| **`current/`**  | The UI as it is today, running outside VS Code. **The real shipped bundle.** |
+| **`proposed/`** | A desktop layout. **A hand-written mockup**, not the app.                    |
 
 ## `current/` — what we have, and why it is not a desktop app
 
@@ -14,30 +14,43 @@ These four screenshots are the genuine article: `current/preview.html` loads
 No source file was touched to produce them.
 
 And that is exactly what they show — **the sidebar, stretched to 1180px.** One column, full
-width, with every panel inline in the scroll. At that width a line of body text runs to roughly
-160 characters, about double what is comfortable to read. The changed-files list, the process
-panel and the usage bar all sit *inside* the transcript, so they scroll away precisely when a run
-is going and you want to watch them.
+width, with the panels stacked above the composer.
+
+Two things measured in the running app at 1440×900, because an earlier draft of this file
+asserted both from the screenshots and got both wrong:
+
+- **Vertical space is the real cost.** The window is 900px tall and the transcript gets 521 of
+  them — **58%**. The changed-files panel alone takes 148px, the process bar another 23, and they
+  sit between the transcript and the composer permanently. The reply you are reading is squeezed
+  by a file list you are not.
+- **Line length is a capacity problem, not a current one.** A character is 6.88px, so a
+  full-width bubble holds roughly **200 characters** before wrapping. The longest line in this
+  sample ran to 112. It is not unreadable today; it has no ceiling, so one long paragraph with no
+  code block in it will be.
+
+The panels do **not** scroll away with the transcript — they are siblings of the scroller, not
+children of it. That correction matters, because "they scroll away" was the original argument for
+moving them, and it was not true.
 
 Nothing here is broken. It is a sidebar that has been given more room and has no idea what to do
 with it.
 
-| | |
-|---|---|
-| `01-dark.png` | Dark, host offering everything |
-| `02-light.png` | Light |
-| `03-high-contrast.png` | High contrast |
+|                               |                                          |
+| ----------------------------- | ---------------------------------------- |
+| `01-dark.png`                 | Dark, host offering everything           |
+| `02-light.png`                | Light                                    |
+| `03-high-contrast.png`        | High contrast                            |
 | `04-dark-no-capabilities.png` | What an Electron window would show today |
 
 ## `proposed/` — a layout built for a window
 
-| | |
-|---|---|
-| `01-dark-empty.png` | The window on open: one question, one composer |
-| `02-dark-active.png` | A conversation running |
-| `03-light-active.png` | Light |
-| `04-high-contrast-active.png` | High contrast |
-| `05-dark-no-capabilities.png` | The same, with the host offering nothing |
+|                               |                                                |
+| ----------------------------- | ---------------------------------------------- |
+| `01-dark-empty.png`           | The window on open: one question, one composer |
+| `02-dark-active.png`          | A conversation running                         |
+| `03-light-active.png`         | Light                                          |
+| `04-high-contrast-active.png` | High contrast                                  |
+| `05-dark-no-capabilities.png` | The same, with the host offering nothing       |
 
 Four structural changes. Same capabilities, same theme, same protocol — only the shape differs.
 
@@ -47,18 +60,19 @@ have several windows open on different repositories at once, so a window has to 
 is; in the extension the editor answers that question for us.
 
 **2. A left rail, 280px.** New Session with its shortcut, Automations, then sessions as two-line
-rows — title, then what the session *did*: `+2277 −378`, and when. A list of past chats is far
+rows — title, then what the session _did_: `+2277 −378`, and when. A list of past chats is far
 more scannable by diff size than by timestamp. Customizations sit in a pinned footer block:
 Overview, Plugins, MCP Servers, Skills, Instructions.
 
-**3. The transcript is capped at 760px and centred.** This is the single biggest change. The
-window gets wider; the text column does not. Everything past 760px becomes margin, which is what
-makes long replies readable at 1440px and beyond.
+**3. The transcript is capped at 760px and centred.** The window gets wider; the text column does
+not. Everything past 760px becomes margin, which puts a ceiling on line length — at full width a
+bubble holds about 200 characters before wrapping, and nothing stops it growing with the window.
 
 **4. A right panel, 360px, plus a status bar.** Changes and Files as tabs, with the process list
-below. Usage moves to the status bar. All three of these are currently inline in the transcript —
-lifting them out is what the extra width should actually buy, and it is why the centre column can
-afford to be narrow.
+below, and usage in the status bar. Today these are stacked between the transcript and the
+composer, where they cost **vertical** space permanently: at 900px tall the transcript gets 521,
+and the changed-files panel alone takes 148. Moving them sideways is what the extra width should
+buy, and it is why the centre column can afford to be narrow.
 
 Capability gating is unchanged and still holds: compare `02` with `05`. "Insert at cursor" and
 "Open in terminal" are **gone, not disabled**, while Copy, Stop and Restart stay — those work
@@ -68,10 +82,11 @@ anywhere. I verified that in the DOM rather than by eye.
 
 Worth being plain about, because the screenshots make it look closer than it is.
 
-- **`App.tsx` renders a single column today.** This needs a layout shell around it, and the
-  changed-files, process and usage components lifted out of the transcript and re-parented into
-  the panel and status bar. They are already standalone components, so this is re-parenting
-  rather than a rewrite — but it is real work, and it touches the busiest file in the UI.
+- **`App.tsx` renders a single column today.** The changed-files and process panels are already
+  direct children of `.app`, siblings of the transcript rather than children of it, so moving
+  them into a right rail is a change of _placement_, not of structure — cheaper than it looked
+  from the screenshots. The usage bar is the exception: it lives inside `Composer`, so putting it
+  in a status bar means moving a prop as well as a box.
 - **A custom title bar means `frame: false`** in the main process, and then the drag region, the
   window controls and double-click-to-maximise behaviour are ours to get right on Windows, macOS
   and Linux. The alternative — keeping the OS frame — is free, and loses the workspace pill.
@@ -120,4 +135,4 @@ real transport and the real reducer all run untouched; only the host is fake. It
 ## Status
 
 Nothing in Phase 10E is installed or scaffolded. These exist so the layout can be settled
-*before* Electron and `electron-builder` are added, and before the UI is restructured to fit it.
+_before_ Electron and `electron-builder` are added, and before the UI is restructured to fit it.
