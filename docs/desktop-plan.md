@@ -1,6 +1,6 @@
 # One core, many hosts — desktop app plan
 
-> **Status: Phases 10A, 10B and 10C are built; 10D is under way (10.19 and 10.20 done).** Phase 10 in
+> **Status: Phases 10A, 10B and 10C are built; 10D is nearly done (10.19, 10.20 and 10.21 done, 10.22 left).** Phase 10 in
 > `PLAN.md` tracks the steps. What exists today: `packages/core` (84 files, host-independent) and
 > `packages/ui` (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a
 > `@mitram/core/*` alias; the eight ports in `packages/core/ports/`, their VS Code
@@ -441,7 +441,20 @@ provider; the extension behaves identically.
 
   72 tests (36 for each module), 20 rules mutation-checked. The script now covers fourteen modules: **71/71 caught**. The suite is at **1,272 tests in 66 files**, up from 1,200 in 64 before 10.19.
 
-- [ ] **10.21** Introduce `ui/src/theme/standalone.css`: `:root` definitions for the 69 `--vscode-*` variables in light and dark, plus the `body.vscode-high-contrast` classes `styles.css:500` keys off. The webview build keeps using VS Code's own variables. (Rename to `--app-*` with a passthrough shim only if it stays cheap — it is cosmetic.)
+- [x] **10.21** `ui/src/theme/standalone.css` defines all **69** `--vscode-*` variables that `styles.css` reads across its 292 references, so the same bundle renders outside a webview. Light, dark, and both high-contrast themes, keyed off the `body.vscode-*` classes `styles.css:500` already uses.
+
+  **Each variable is declared once, with `light-dark()` choosing per theme.** The design above said "`:root` definitions in light and dark", which in practice means two 69-line palettes — and the second one drifts the first time someone adds a variable to one block and not the other. With `light-dark()`, switching theme is a change to `color-scheme` alone and all 69 follow it. Values are VS Code's own Dark Modern and Light Modern defaults, so the standalone app looks like the editor it came from rather than like a different product.
+
+  **It is emitted as a separate asset rather than imported, and that is the one thing here that could have broken the extension.** `vite.config.ts` sets `cssCodeSplit: false`, which merges every stylesheet the bundle imports into a single `index.css`. An `import './theme/standalone.css'` would therefore have defined `--vscode-*` _inside the webview_, overriding whatever theme the user actually chose with a hardcoded copy of Dark Modern — a change nobody would notice in review, because the UI would still look perfectly fine. A small `standaloneTheme()` plugin emits it as `assets/standalone.css` outside the CSS pipeline instead. Verified against the built output: `index.css` defines **0** `--vscode-*` variables. A test also asserts no source file imports it.
+
+  **The first version of the test was weak, and I only found out by trying to break it.** It asked whether each variable was declared _somewhere_ in the file, so deleting `--vscode-panel-border` from `:root` still passed: the high-contrast block redeclares it. But a variable declared only under `body.vscode-high-contrast` is undefined in the normal theme, which is precisely the case that matters. The test now parses the `:root` block specifically, and I re-ran both deletions — a missing variable and a renamed one — to confirm each fails. This is the same lesson as 10.16 and 10.20 in a new costume: _the assertion passed because something other than the rule under test supplied the answer._
+
+  Checked in Chromium rather than assumed, since `light-dark()` is recent and a wrong `color-scheme` fails silently with the wrong palette: all four modes resolve, and under a **dark** OS `body.vscode-light` still forces the light palette — the class beats the system preference, which is what a host offering a theme switch needs. The 32 variables that are read with no fallback anywhere (a plain `var(--x)` degrades to _nothing_, not to a default) get their own assertion.
+
+  6 tests. Suite at **1,278 in 67 files**. No mutation entries: this is CSS and a file-parsing test, so the deletions above are the equivalent check, done by hand.
+
+  Not done: renaming to `--app-*` with a passthrough shim. It was marked optional and cosmetic, and it would touch all 292 references for no behavioural gain — the names are only strings, and `--vscode-*` is accurate about where the palette came from.
+
 - [ ] **10.22** Capability flags in the protocol: the UI must hide "Insert at cursor", "Open in editor" and "Open in terminal" when the host does not offer them, rather than sending a message nobody handles. One `capabilities` message at `ready`.
 
 **Done when:** the same UI bundle runs in the webview as today, and renders correctly in a plain browser with the shim stylesheet, with editor-only affordances hidden.

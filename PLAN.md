@@ -329,7 +329,16 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   72 tests (36 each), 20 rules mutation-checked. Fourteen modules: **71/71 caught**. The suite is at **1,272 tests in 66 files**, up from 1,200 in 64 before 10.19.
 
-- [ ] **10.21** `theme/standalone.css`: the 69 `--vscode-*` variables defined for light, dark and high contrast, so the same bundle renders outside a webview.
+- [x] **10.21** `ui/src/theme/standalone.css` defines all **69** `--vscode-*` variables, so the same bundle renders outside a webview. Light, dark and both high-contrast themes.
+  - Each variable is declared **once**, with `light-dark()` choosing per theme. The obvious alternative — a light palette and a dark one in two blocks — is 69 lines duplicated, which drift apart the first time someone adds a variable to one and not the other. Switching theme is now a change to `color-scheme` alone.
+  - Values are VS Code's own Dark Modern and Light Modern defaults, so the standalone app looks like the editor it came from.
+
+  **It is emitted as a separate asset, not imported.** `cssCodeSplit: false` merges every stylesheet the bundle imports into one `index.css` — so an `import './theme/standalone.css'` would define `--vscode-*` _inside the webview_ and override the user's real theme with a hardcoded copy of Dark Modern. A small Vite plugin emits it as `assets/standalone.css` instead, which only a host that links it ever gets. Verified after building: `index.css` defines **0** `--vscode-*` variables.
+
+  **My first version of the test was weak, and deleting a variable proved it.** It checked that each variable was declared _somewhere_ in the file, so removing `--vscode-panel-border` from `:root` still passed — the high-contrast block redeclares it. But a variable declared only under `body.vscode-high-contrast` is undefined in the normal theme, which is the case that matters. The test now parses the `:root` block specifically; I re-ran both deletions to confirm they fail.
+
+  Checked in a real browser rather than assumed: `light-dark()` is supported, all four modes resolve, and under a **dark** OS `body.vscode-light` still forces the light palette — the class beats the system preference, which is what a host toggling themes needs. 6 tests; suite at **1,278 in 67 files**.
+
 - [ ] **10.22** Capability flags at `ready`: hide "Insert at cursor", "Open in editor" and "Open in terminal" where the host does not offer them.
 
 **Phase 10E: the Electron app**
