@@ -82,11 +82,15 @@ dropdown in the header, which is the right shape for a 400px sidebar and a waste
 column does not. Everything past 760px becomes margin, which puts the ceiling on line length that
 was missing.
 
-**4. A right rail, 360px. — _built_, minus the trimmings.** The board, the process list and the
+**4. A right rail, 360px, plus a status bar. — _built_.** The board, the process list and the
 changed files now sit in a 360px rail instead of stacking between the transcript and the
-composer. What is **not** built: the Changes/Files tabs (the rail stacks its panels rather than
-tabbing between them), and the status bar — usage still lives inside the composer, because moving
-it means moving a prop as well as a box.
+composer, and usage has moved out of the composer into a status bar along the bottom. Moving it
+also fixed something that was never in the design: usage and the keyboard hint shared one slot
+in the composer's foot, and usage won it permanently, so "Enter to send" vanished after the
+first reply of every session and never came back.
+
+The one piece **not** built is the Changes/Files tabs — the rail stacks its panels rather than
+tabbing between them. That is on hold rather than pending; the reasoning is under Status below.
 
 Capability gating is unchanged and still holds: compare `02` with `05`. "Insert at cursor" and
 "Open in terminal" are **gone, not disabled**, while Copy, Stop and Restart stay — those work
@@ -154,10 +158,30 @@ real transport and the real reducer all run untouched; only the host is fake. It
 
 ## Status
 
-Changes **3 and 4 are built and shipping** — in the extension as well as in any future window,
-since the container query gives the sidebar back exactly what it had. They needed no Electron,
-which is why they went first.
+Changes **3 and 4 are built and shipping** — in the extension as well as in the window, since
+the container query gives the sidebar back exactly what it had. They needed no Electron, which
+is why they went first. The **status bar is built too**: usage moved out of the composer, which
+also gave the keyboard hint back its slot.
 
-Changes **1 and 2 are not built**, and neither is the rest of 4: the Changes/Files tabs and the
-status bar. Those wait on a decision about Electron, which is still uninstalled —
-`packages/desktop/` is scaffolded and reviewable, but nothing has been fetched.
+Changes **1 and 2 are not built** — the custom title bar and the 280px left rail — and neither
+are the Changes/Files tabs. The tabs are on hold rather than pending: see the note below.
+
+Electron **is** installed now, and the window runs. It has real `SystemPort` and `EditorPort`
+implementations, so it can copy text, open a file and move one to the recycle bin — but no agent
+behind them, so it cannot answer a message with a model.
+
+### The Changes/Files tabs, and why they are on hold
+
+The mockup put Changes and Files behind tabs. Two things make that worse here than it looks:
+
+- **The tabs in the mockup were homogeneous** — two views of the same kind of thing, files. The
+  real rail holds three _different_ kinds: a task board, running processes, and edited files.
+  Tabbing those hides information rather than organising it: you would miss a process exiting
+  because you happened to be looking at Changes.
+- **There is nothing to put in a Files tab.** No protocol message carries a file tree. Building
+  one is a feature — a new `HostToWebview` message and a gitignore-aware walk — not layout
+  polish.
+
+And measured in the running rail at 1440×900: the changed-files panel is 148px and the process
+bar 23px, in a rail 836px tall. They already fit, with room to spare. Tabs would cost visibility
+today and buy space that is not needed until the rail is full.

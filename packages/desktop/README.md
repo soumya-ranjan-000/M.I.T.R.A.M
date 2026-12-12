@@ -1,33 +1,50 @@
 # @mitram/desktop
 
-The Electron shell. **Scaffolded, not installed, and not wired to an agent.**
+The Electron shell. **Installed and running, with real ports, but no agent.**
 
-Every file here is written and reviewable. Nothing has been fetched: `electron` and
-`electron-builder` are declared in `package.json` but absent from `node_modules`, and this
-package is **not** in the root `workspaces` array, so a plain `npm install` at the root will not
-pull them in. That is on purpose — the two together are a few hundred megabytes, and the point of
-scaffolding first is that the security boundary can be read before anything that large lands on
-disk.
+The window opens, loads the same renderer bundle the extension loads, and can copy text, open a
+file and move one to the recycle bin. What it cannot do is answer a message with a model: nothing
+in `packages/core` is started here.
+
+`electron` and `electron-builder` are installed, and this package is in the root `workspaces`
+array, so a plain `npm install` at the root fetches them — a few hundred megabytes, which is the
+cost that earlier scaffolding deliberately deferred until the security boundary had been read.
 
 ## What is here
 
-| | |
-|---|---|
-| `src/preload.ts` | **The security boundary.** Read this one first. |
-| `src/main.ts` | The main process: one window, strict settings, no navigation. |
-| `src/renderer/index.html` | The page, with a CSP at least as strict as the webview's. |
-| `scripts/stage.mjs` | Copies the UI bundle next to the compiled main process. |
-| `electron-builder.yml` | Packaging. Unsigned, which is the honest state of a scaffold. |
+|                              |                                                                    |
+| ---------------------------- | ------------------------------------------------------------------ |
+| `src/preload.ts`             | **The security boundary.** Read this one first.                    |
+| `src/main.ts`                | The main process: one window, strict settings, no navigation.      |
+| `src/safety.ts`              | The scheme allowlist. No `electron` import, so it is testable.     |
+| `src/ports/system.ts`        | `SystemPort`: clipboard, external links, recycle bin, focus.       |
+| `src/ports/editor.ts`        | `EditorPort`: `openFile`, and deliberately nothing else.           |
+| `src/renderer/index.html`    | The page, with a CSP at least as strict as the webview's.          |
+| `esbuild.mjs`                | Bundles main and preload. `tsc` cannot: see below.                 |
+| `scripts/stage.mjs`          | Copies the UI bundle next to the compiled main process.            |
+| `scripts/inspect-window.mjs` | Attaches to a running window over CDP and reports what it renders. |
+| `electron-builder.yml`       | Packaging. Unsigned, which is still the honest state.              |
+
+## Why esbuild rather than `tsc`
+
+Both entry points import from `@mitram/core`, which lives outside this package. `tsc` either
+refuses outright — every source file must sit under `rootDir` — or emits
+`require('@mitram/core/protocol')` into `dist/main.js`, a path that resolves to a TypeScript file
+Electron cannot load. So the package bundles, exactly as `esbuild.js` bundles the extension, with
+`electron` left external because the runtime provides it. `tsc` stays on for checking only.
+
+Those imports are type-only today and would have erased to nothing, which is why the mistake was
+invisible until the package was first typechecked for real.
 
 ## The preload is the part worth reviewing
 
 It exposes exactly two functions and deliberately **not** `ipcRenderer`:
 
 ```ts
-window.mitram = { send, receive }
+window.mitram = { send, receive };
 ```
 
-A renderer handed `ipcRenderer` can send on *any* channel. This app renders Markdown from places
+A renderer handed `ipcRenderer` can send on _any_ channel. This app renders Markdown from places
 we do not control — someone else's README, a tool result, a model's output — so one XSS bug there
 would become arbitrary IPC into the main process. With the bridge above, the worst such a bug can
 do is send a protocol message the host already expects and validates: the same authority the
@@ -53,41 +70,78 @@ is blocked outright — the renderer is a single page, so any navigation is eith
 attempt to replace the UI. Links with an `http`, `https` or `mailto` scheme open in the user's
 browser; everything else is dropped rather than guessed at.
 
-## What it does not do
+## What it claims, and what it does not
 
-**There is no agent.** The main process answers exactly one message, `ready`, and the answer is
-the honest one: `capabilities: {}`. By the rule from 10.22 the UI reads an absent flag as "no",
-so the window shows no "Insert at cursor" and no "Open in terminal" rather than buttons that do
-nothing. Every other message is ignored on purpose. Wiring a half-working agent in would be worse
-than wiring none — a window that answers some messages and silently drops others is much harder
-to reason about than one that says plainly what it cannot do.
+The window claims exactly what it implements: `capabilities: { openFile: true }`, and nothing
+else. By the rule from 10.22 the UI reads an absent flag as "no" and **removes** the affordance
+rather than disabling it, so the window shows no "Insert at cursor", no "Open in terminal" and
+no "View diff" — not greyed-out buttons, no buttons at all.
+
+Each absence is a fact about this host, not an oversight:
+
+| Not claimed      | Because                                          |
+| ---------------- | ------------------------------------------------ |
+| `insertAtCursor` | There is no editor and no cursor to insert into. |
+| `openInTerminal` | There is no terminal emulator in the window yet. |
+| `showDiff`       | There is no diff viewer.                         |
+
+`showDiff` did not exist as a flag until this host needed it. `Capabilities` was written when
+VS Code was the only host and left it out on the stated grounds that _every_ host could show a
+diff — so `ToolCard` posted `viewDiff` unconditionally. The first host that could not made that
+false, and would have shown a button that sends a message into silence.
+
+**There is still no agent.** Messages that need one are ignored on purpose, and the window says
+so in a banner on startup. Wiring a half-working agent in would be worse than wiring none: a
+window that answers some messages and silently drops others is much harder to reason about than
+one that says plainly what it cannot do.
 
 What is missing before it could run for real:
 
-- `EditorPort` — four methods still unimplemented outside VS Code.
-- `SystemPort` — all of it.
+- The agent itself — nothing in `packages/core` is started here.
 - Session storage, settings and secret storage, all currently backed by VS Code APIs.
+- `EditorPort.activeContext`, `openTabs`, `insertAtCursor` and `showDiff`, which need an editor
+  or a diff viewer this window does not have.
 
-**The window renders today's one-column UI, not the approved layout.** The three-column desktop
-design in `designs/desktop/proposed/` is separate work: `App.tsx` renders a single column, and
-the changed-files, process and usage components would need lifting out of the transcript into a
-right panel and a status bar. Nothing in this folder changes that, and the screenshots in
-`designs/desktop/current/` are what a window started today would actually look like.
+## Two decisions worth naming
 
-## Trying it, once you decide to
+**The scheme allowlist lives in `safety.ts`, which imports no `electron`.** Outside the Electron
+runtime `require('electron')` returns the _path of a binary_ rather than the API, so any module
+importing it cannot be loaded by the test runner at all. Splitting the rule out is what makes
+the code that decides whether a URL reaches the operating system testable — and it is tested,
+including the mutation where the allowlist quietly becomes a denylist.
 
-Nothing below works until the dependencies are installed, which is the step this scaffold is
-waiting on:
+**`trash` uses `shell.trashItem` with no fallback.** Core asks for deletions it can be wrong
+about, and the recycle bin is what makes being wrong survivable. Falling back to `fs.unlink`
+when trashing fails would quietly turn a recoverable mistake into a permanent one, so a failure
+is reported instead.
+
+## Trying it
 
 ```sh
-npm install --workspace @mitram/desktop   # fetches electron (~hundreds of MB)
 npm run build:ui                          # from the repo root; stage.mjs needs the bundle
 npm --workspace @mitram/desktop start
 ```
 
 To package: `npm --workspace @mitram/desktop run package`.
 
-Installing it also means adding `packages/desktop` to the root `workspaces` array. Until then
-this package is invisible to the root tooling, which is why `npm run typecheck`, `npm test` and
-`npm run build` all pass with `electron` absent — none of them look in here. It is also excluded
-from the published extension by `.vscodeignore`, so none of it ships inside the `.vsix`.
+To see what a running window actually renders, rather than trusting that it works:
+
+```sh
+npm --workspace @mitram/desktop run build
+cd packages/desktop && ../../node_modules/.bin/electron . --remote-debugging-port=9222 &
+node scripts/inspect-window.mjs            # reports the bridge, any leaks, and the buttons
+```
+
+If `electron .` exits immediately with `Cannot read properties of undefined (reading
+'whenReady')`, the shell has `ELECTRON_RUN_AS_NODE=1` set — VS Code's integrated terminal does
+this. It makes the Electron binary run as plain Node, so `require('electron')` hands back a path
+instead of the API. Prefix the command with `env -u ELECTRON_RUN_AS_NODE`.
+
+This package is in the root `workspaces` array, so `npm install` at the root fetches its
+dependencies. The root `typecheck`, `test` and `build` scripts still do not look inside it —
+they are scoped to `packages/core`, `packages/ui` and `src/` — so this package is checked by its
+own `npm --workspace @mitram/desktop run typecheck`, and by `test/desktopHost.test.ts`, which
+reads these sources from the root suite.
+
+It is excluded from the published extension by `.vscodeignore`, so none of it ships inside the
+`.vsix`. That is verified with `vsce ls` rather than assumed: 10 files packaged, none from here.
