@@ -352,7 +352,16 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
 **Phase 10E: the Electron app**
 
-- [ ] **10.23** `packages/desktop/`: Electron + `electron-builder`, strict preload (`contextIsolation` on, `nodeIntegration` off), renderer loading `packages/ui`.
+- [~] **10.23** `packages/desktop/`: **scaffolded, not installed.** Every file is written and reviewable; `electron` and `electron-builder` are declared but absent from `node_modules`, and the package is deliberately **not** in the root `workspaces` array, so a plain `npm install` does not fetch them. The two together are a few hundred megabytes, and the security boundary is worth reading before that lands on disk.
+  - `src/preload.ts` is the part that matters. It exposes exactly `window.mitram = { send, receive }` and deliberately **not** `ipcRenderer`. A renderer handed `ipcRenderer` can send on any channel, and this app renders Markdown from places we do not control — someone else's README, a tool result, a model's output — so one XSS bug there would become arbitrary IPC. With the bridge, the worst it can do is send a protocol message the host already expects and validates. The Electron event object is dropped rather than forwarded, since it carries `sender` and other main-process handles.
+  - `src/main.ts`: one window, with `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true` all stated explicitly rather than left to defaults that could change between majors. Navigation is blocked outright; `http`/`https`/`mailto` links open in the user's browser, anything else is dropped rather than guessed at.
+
+  **A blocker turned up that would have made the window dead on arrival.** `main.tsx` called `createWebviewTransport()` unconditionally, so an Electron window would have thrown on `acquireVsCodeApi` _before React started_ — a blank window with nothing to say why. Fixed with `createHostTransport()`, which picks by looking for the bridge rather than by a build flag: one bundle ships to both hosts, so the choice has to be made at runtime. Electron is checked first because it is the only one detectable without side effects — `acquireVsCodeApi` throws outside a webview and may only be called once inside one, so it cannot be probed.
+
+  **The shell answers one message.** `ready` gets `capabilities: {}`, which by 10.22's rule hides every editor-only affordance. Everything else is ignored on purpose: a window that answers some messages and silently drops others is harder to reason about than one that says plainly what it cannot do. Still missing before it runs for real: `EditorPort`'s four methods, all of `SystemPort`, and session/settings/secret storage.
+
+  It renders **today's one-column UI**, not the approved three-column layout in `designs/desktop/proposed/` — that is separate work in `App.tsx`. Excluded from the `.vsix`, proven with `vsce ls`: 10 files packaged, 0 from `packages/desktop`, 0 from `designs/`. 2 tests, 1 new mutation: **75/75**. Suite at **1,285 in 67 files**.
+
 - [ ] **10.24** Project picker: open a folder, recents, one window per project; storage keyed by the folder's real path so two projects never share history.
 - [ ] **10.25** Node implementations of all eight ports; `NodeFilePort` reused as-is.
 - [ ] **10.26** IPC bridge for `HostToWebview`/`WebviewToHost`, validated with the existing `isWebviewToHost`.

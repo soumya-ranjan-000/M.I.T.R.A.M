@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Node types only. There is no `vscode` here and no DOM: the main and preload processes are
+    // Node, and the renderer is the UI package's job, not this one's.
+    "types": ["node"],
+    "rootDir": "src",
+    // Compiled output lands beside the staged renderer, which is what `main.ts` loads from
+    // `__dirname`. See scripts/stage.mjs.
+    "outDir": "dist",
+    "noEmit": false,
+    "sourceMap": true
+  },
+  // `src/renderer` holds only static HTML, so nothing there is compiled.
+  "include": ["src/**/*.ts"]
+}

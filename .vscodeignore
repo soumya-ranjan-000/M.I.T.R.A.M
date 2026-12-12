@@ -12,6 +12,9 @@ packages/ui/src/**
 packages/ui/node_modules/**
 packages/ui/*.json
 packages/ui/*.ts
+# The Electron shell is a separate app. None of it belongs in the extension package.
+packages/desktop/**
+designs/**
 tsconfig.base.json
 .vscode/**
 .claude/**

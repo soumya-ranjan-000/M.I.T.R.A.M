@@ -1,0 +1,33 @@
+appId: dev.mitram.desktop
+productName: M.I.T.R.A.M
+copyright: MIT
+
+directories:
+  output: release
+  buildResources: build
+
+# Only what the window loads. `dist/` holds the compiled main process, the preload and the staged
+# renderer (see scripts/stage.mjs); nothing else belongs inside an app whose CSP says
+# `script-src 'self'`. Source and configs are deliberately absent: they would be readable in the
+# shipped package for no benefit.
+files:
+  - dist/**
+  - package.json
+
+# Nothing is signed or notarised here. That needs certificates, which are a decision rather than
+# a default, and an unsigned build is the honest state of a scaffold.
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+
+win:
+  target:
+    - nsis
+
+linux:
+  category: Development
+  target:
+    - AppImage
+    - deb

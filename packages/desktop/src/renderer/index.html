@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!--
+    At least as strict as the webview's CSP in ChatViewProvider.getHtml(). The webview can use a
+    nonce because its HTML is generated per load; this file is static, so it uses 'self' and the
+    staging step keeps anything else out of the folder.
+
+    No 'unsafe-inline' anywhere, and no connect-src: the renderer never talks to the network. It
+    talks to the main process over the preload bridge, which CSP does not govern.
+  -->
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:;"
+  />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!--
+    The standalone theme FIRST, then the bundle's own stylesheet.
+
+    Order matters: standalone.css defines the 69 --vscode-* variables that index.css reads, and
+    index.css must come second so its rules win. There is no VS Code here to inject a theme, so
+    without the first line most of the UI renders as invisible text.
+  -->
+  <link rel="stylesheet" href="assets/standalone.css" />
+  <link rel="stylesheet" href="assets/index.css" />
+  <title>M.I.T.R.A.M</title>
+</head>
+<body>
+  <div id="root"></div>
+  <!--
+    The same bundle the extension loads, unmodified. It finds window.mitram, which the preload
+    put there, and picks the Electron transport over the webview one — see createHostTransport().
+  -->
+  <script type="module" src="assets/index.js"></script>
+</body>
+</html>

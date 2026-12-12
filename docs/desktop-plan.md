@@ -1,6 +1,7 @@
 # One core, many hosts — desktop app plan
 
-> **Status: Phases 10A through 10D are built; 10E (the Electron app itself) is next.** Phase 10 in
+> **Status: Phases 10A through 10D are built; 10E has begun — `packages/desktop/` is scaffolded
+> but deliberately not installed, awaiting a decision on adding Electron.** Phase 10 in
 > `PLAN.md` tracks the steps. What exists today: `packages/core` (84 files, host-independent) and
 > `packages/ui` (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a
 > `@mitram/core/*` alias; the eight ports in `packages/core/ports/`, their VS Code
@@ -471,7 +472,20 @@ provider; the extension behaves identically.
 
 ### Phase 10E: the Electron app
 
-- [ ] **10.23** `packages/desktop/`: Electron + `electron-builder`, a main process, a strict preload (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`), and a renderer loading `packages/ui`. CSP as strict as the webview's.
+- [~] **10.23** `packages/desktop/`: **scaffolded, deliberately not installed.** Every file is written and reviewable — main process, preload, renderer, staging script, `electron-builder.yml` — but `electron` and `electron-builder` are declared in `package.json` and absent from `node_modules`, and the package is **not** in the root `workspaces` array, so a plain `npm install` does not fetch them. The two together are a few hundred megabytes; the security boundary is worth reading before that lands on disk. `npm install --workspace @mitram/desktop` plus a line in `workspaces` is the opt-in.
+
+  **`src/preload.ts` is the file to review.** It exposes exactly `window.mitram = { send, receive }` and deliberately not `ipcRenderer`. A renderer handed `ipcRenderer` can send on _any_ channel, and this app renders Markdown from sources we do not control — someone else's README, a tool result, a model's own output — so a single XSS bug in rendered content would become arbitrary IPC into the main process. Through the bridge, the worst such a bug can do is send a protocol message the host already expects and validates: exactly the authority the VS Code webview has, and no more. Two fixed channels, one each way, with no channel name ever supplied by the renderer. The `IpcRendererEvent` is dropped rather than forwarded, because it carries `sender` and other main-process handles and passing those across would quietly undo the isolation.
+
+  `src/main.ts` states `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true` explicitly rather than relying on defaults that have changed between Electron majors. Navigation is blocked outright — the renderer is a single page, so any navigation is a bug or an attempt to replace the UI — and `http`/`https`/`mailto` links are handed to the user's browser while anything else is dropped rather than guessed at. The renderer's CSP (`default-src 'none'; script-src 'self'; style-src 'self'`) is at least as strict as the webview's; it cannot use a nonce because the file is static rather than generated per load, so the staging script copies in only the three files the window actually loads.
+
+  **A blocker surfaced that would have made the window dead on arrival.** `main.tsx` called `createWebviewTransport()` unconditionally, so an Electron window would have thrown on `acquireVsCodeApi` _before React started_ — a blank window with no way to say why, which is precisely the failure 10.19 fixed for module load and then reintroduced at the entry point. The fix is `createHostTransport()`, which chooses by looking for the bridge rather than by a build flag or an environment variable: one bundle ships to both hosts, so the choice has to be made at runtime by asking what is actually present. Electron is tested first because it is the only side-effect-free check available — `acquireVsCodeApi` throws outside a webview and may only be called once inside one, so it cannot be probed and then recovered from.
+
+  **The shell answers exactly one message.** `ready` gets `capabilities: {}`, which by 10.22's rule means the UI hides every editor-only affordance rather than showing buttons that do nothing. Every other message is ignored on purpose: wiring in a half-working agent would be worse than wiring none, because a window that answers some messages and silently drops others is far harder to reason about than one that states plainly what it cannot do. Still missing before it could run for real: `EditorPort`'s four remaining methods, all of `SystemPort`, and session, settings and secret storage, all currently backed by VS Code APIs.
+
+  Two things it is **not**. It does not render the approved three-column layout from `designs/desktop/proposed/` — `App.tsx` renders a single column, and moving the changed-files, process and usage components into a right panel and status bar is separate work. And it does not ship inside the extension: `packages/desktop/**` and `designs/**` were added to `.vscodeignore`, proven with `vsce ls` rather than assumed — 10 files packaged, 0 from either, and `packages/ui/dist` still present.
+
+  2 tests, 1 new mutation: **75/75 caught** across fourteen modules. Suite at **1,285 in 67 files**. Root `typecheck`, `test` and `build` are all untouched by the new package, since none of them look inside it — verified with `electron` absent.
+
 - [ ] **10.24** Project picker: open a folder, a recents list, one window per project. This is `PathsPort.projectStorageDir()` in practice — storage keyed by the folder's real path so two projects never share chat history.
 - [ ] **10.25** Node implementations of all eight ports (table above). `NodeFilePort` is reused as-is.
 - [ ] **10.26** IPC bridge: `HostToWebview`/`WebviewToHost` over `ipcMain`/`ipcRenderer`, validated with the existing `isWebviewToHost` (`protocol.ts:413`). Never expose `ipcRenderer` itself to the renderer.

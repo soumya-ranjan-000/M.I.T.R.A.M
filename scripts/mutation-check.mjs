@@ -486,6 +486,16 @@ const transportMutations = [
     ],
     expect: 'throws when the preload did not run',
   },
+  {
+    what: 'the host choice ignores the bridge, so an Electron window takes the webview path',
+    edits: [
+      {
+        find: `  return bridge ? createElectronTransport(bridge) : createWebviewTransport();`,
+        replace: `  return createWebviewTransport();`,
+      },
+    ],
+    expect: 'uses the preload bridge when there is one',
+  },
 ];
 
 const chatStateMutations = [

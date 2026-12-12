@@ -68,6 +68,21 @@ export function createElectronTransport(bridge = globalThis.window?.mitram): Tra
 }
 
 /**
+ * Picks the transport for whichever host this is.
+ *
+ * The presence of the preload bridge is the signal, not a build flag or an environment variable.
+ * One bundle is shipped to both hosts — the extension loads the very same `index.js` an Electron
+ * window would — so the choice has to be made at runtime, by asking what is actually there.
+ *
+ * Electron is checked first because it is the one that can be detected without side effects:
+ * `acquireVsCodeApi` throws outside a webview, and it may only be called once inside one, so it
+ * cannot be probed. Looking for `window.mitram` costs nothing and is unambiguous.
+ */
+export function createHostTransport(bridge = globalThis.window?.mitram): Transport {
+  return bridge ? createElectronTransport(bridge) : createWebviewTransport();
+}
+
+/**
  * The transport for a VS Code webview.
  *
  * `acquireVsCodeApi` is called here rather than at module load, which is what the old
