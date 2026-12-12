@@ -287,154 +287,158 @@ export function App() {
           </div>
         )}
 
-        <div className="messages-wrap">
-          {pinnedMessage?.role === 'user' && (
-            <PinnedRequest
-              text={pinnedMessage.text}
-              images={pinnedMessage.images?.length ?? 0}
-              files={pinnedMessage.files?.length ?? 0}
-              onJump={() => jumpToRequest(pinned!)}
-              barRef={(node) => {
-                if (node) pinZone.current = node.offsetTop + node.offsetHeight;
-              }}
+        <div className="app-body">
+          <div className="messages-wrap">
+            {pinnedMessage?.role === 'user' && (
+              <PinnedRequest
+                text={pinnedMessage.text}
+                images={pinnedMessage.images?.length ?? 0}
+                files={pinnedMessage.files?.length ?? 0}
+                onJump={() => jumpToRequest(pinned!)}
+                barRef={(node) => {
+                  if (node) pinZone.current = node.offsetTop + node.offsetHeight;
+                }}
+              />
+            )}
+            <div className="messages" ref={scroller} onScroll={onScroll} role="log" aria-label="Conversation" aria-live="polite" aria-busy={busy}>
+              {messages.length === 0 && !error && (
+                <div className="welcome">
+                  <Avatar role="assistant" size={40} />
+                  <h2>How can I help?</h2>
+                  <p>Ask about your code, or have me make changes. I ask before I edit files or run commands.</p>
+                  <ul>
+                    <li>
+                      <kbd>@</kbd> attach a file
+                    </li>
+                    <li>
+                      <kbd>+</kbd> attach images, PDFs and documents, or paste a screenshot
+                    </li>
+                    <li>
+                      <kbd>/</kbd> commands: new, undo, plan, model
+                    </li>
+                    <li>
+                      <kbd>Plan</kbd> investigate first, change nothing
+                    </li>
+                  </ul>
+                </div>
+              )}
+              {messages.length === 0 && !error && <TaskList tasks={tasks} />}
+
+              {items.map((item, n) => {
+                const first = firstOf(item);
+                const header = first.index === 0 || speaker(visible[first.index - 1]) !== speaker(first.message);
+                const key = item.kind === 'work' ? `work-${first.index}` : item.kind === 'steps' ? `steps-${first.index}` : messageKey(first);
+                return (
+                  <Fragment key={key}>
+                    {header && <MessageHeader role={speaker(first.message)} />}
+                    {item.kind === 'work' ? (
+                      <WorkGroup work={item} renderItem={renderEarlier} />
+                    ) : item.kind === 'steps' ? (
+                      <StepGroup steps={item.steps} active={busy && n === items.length - 1} renderStep={renderMessage} />
+                    ) : (
+                      renderMessage(item)
+                    )}
+                  </Fragment>
+                );
+              })}
+
+              {busy && (
+                <>
+                  {messages.length > 0 && speaker(messages[messages.length - 1]) === 'user' && <MessageHeader role="assistant" />}
+                  <WorkingStatus messages={messages} since={busySince} note={statusNote} queued={steering} />
+                </>
+              )}
+
+              {error && (
+                <div className="error-box" role="alert">
+                  <div>{error.message}</div>
+                  <div className="actions">
+                    {error.needsSetup ? (
+                      <>
+                        <button onClick={() => post({ type: 'setApiKey' })}>
+                          <Icon name="key" /> Set API key
+                        </button>
+                        <button onClick={() => post({ type: 'openSettings' })}>
+                          <Icon name="settings" /> Settings
+                        </button>
+                      </>
+                    ) : null}
+                    <button onClick={retry}>
+                      <Icon name="retry" /> Retry
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {budget && !busy && (
+            <div className="notice-bar paused" role="status">
+              <span>
+                {budget.reason === 'steps' && `Paused after ${budget.steps} steps.`}
+                {budget.reason === 'time' && 'Paused: the time limit for one run was reached.'}
+                {budget.reason === 'stuck' && 'Stopped: it kept repeating the same action.'}
+                {budget.reason === 'stopped' && 'Stopped. Continue picks up where it left off, or type to change course.'}
+                {budget.reason === 'interrupted' && 'The window closed or reloaded while this was working.'}
+              </span>
+              <button className="primary" onClick={continueRun}>
+                <Icon name="send" size={13} /> Continue
+              </button>
+            </div>
+          )}
+          {mcpOpen && (
+            <McpPanel
+              servers={mcp?.servers ?? []}
+              presets={mcp?.presets ?? []}
+              problems={mcp?.problems ?? []}
+              onClose={() => setMcpOpen(false)}
             />
           )}
-          <div className="messages" ref={scroller} onScroll={onScroll} role="log" aria-label="Conversation" aria-live="polite" aria-busy={busy}>
-            {messages.length === 0 && !error && (
-              <div className="welcome">
-                <Avatar role="assistant" size={40} />
-                <h2>How can I help?</h2>
-                <p>Ask about your code, or have me make changes. I ask before I edit files or run commands.</p>
-                <ul>
-                  <li>
-                    <kbd>@</kbd> attach a file
-                  </li>
-                  <li>
-                    <kbd>+</kbd> attach images, PDFs and documents, or paste a screenshot
-                  </li>
-                  <li>
-                    <kbd>/</kbd> commands: new, undo, plan, model
-                  </li>
-                  <li>
-                    <kbd>Plan</kbd> investigate first, change nothing
-                  </li>
-                </ul>
-              </div>
-            )}
-            {messages.length === 0 && !error && <TaskList tasks={tasks} />}
-
-            {items.map((item, n) => {
-              const first = firstOf(item);
-              const header = first.index === 0 || speaker(visible[first.index - 1]) !== speaker(first.message);
-              const key = item.kind === 'work' ? `work-${first.index}` : item.kind === 'steps' ? `steps-${first.index}` : messageKey(first);
-              return (
-                <Fragment key={key}>
-                  {header && <MessageHeader role={speaker(first.message)} />}
-                  {item.kind === 'work' ? (
-                    <WorkGroup work={item} renderItem={renderEarlier} />
-                  ) : item.kind === 'steps' ? (
-                    <StepGroup steps={item.steps} active={busy && n === items.length - 1} renderStep={renderMessage} />
-                  ) : (
-                    renderMessage(item)
-                  )}
-                </Fragment>
-              );
-            })}
-
-            {busy && (
-              <>
-                {messages.length > 0 && speaker(messages[messages.length - 1]) === 'user' && <MessageHeader role="assistant" />}
-                <WorkingStatus messages={messages} since={busySince} note={statusNote} queued={steering} />
-              </>
-            )}
-
-            {error && (
-              <div className="error-box" role="alert">
-                <div>{error.message}</div>
-                <div className="actions">
-                  {error.needsSetup ? (
-                    <>
-                      <button onClick={() => post({ type: 'setApiKey' })}>
-                        <Icon name="key" /> Set API key
-                      </button>
-                      <button onClick={() => post({ type: 'openSettings' })}>
-                        <Icon name="settings" /> Settings
-                      </button>
-                    </>
-                  ) : null}
-                  <button onClick={retry}>
-                    <Icon name="retry" /> Retry
-                  </button>
-                </div>
-              </div>
-            )}
+          <div className="app-rail">
+            <BoardPanel board={board} busy={busy} />
+            <ProcessPanel
+              processes={processes}
+              selected={shownProcess}
+              onSelect={setShownProcess}
+              log={processLog.id === shownProcess ? processLog.text : ''}
+              onAsk={(p) =>
+                send(
+                  `Read the output of background process ${p.id} (\`${p.command}\`) with read_process_output and tell me whether anything is wrong.`,
+                  false,
+                  [],
+                  planMode,
+                )
+              }
+            />
+            <ChangedFilesPanel files={chatChanges} turnFiles={changedFiles} busy={busy} />
           </div>
-        </div>
+          {planReady && !busy && (
+            <div className="notice-bar plan" role="region" aria-label="Plan ready">
+              <span>Plan ready. Review it above, then run it or keep refining.</span>
+              <span className="bar-actions">
+                <button className="primary" onClick={executePlan}>
+                  <Icon name="check" /> Execute plan
+                </button>
+                <button onClick={chat.dismissPlan}>Keep planning</button>
+              </span>
+            </div>
+          )}
 
-        {budget && !busy && (
-          <div className="notice-bar paused" role="status">
-            <span>
-              {budget.reason === 'steps' && `Paused after ${budget.steps} steps.`}
-              {budget.reason === 'time' && 'Paused: the time limit for one run was reached.'}
-              {budget.reason === 'stuck' && 'Stopped: it kept repeating the same action.'}
-              {budget.reason === 'stopped' && 'Stopped. Continue picks up where it left off, or type to change course.'}
-              {budget.reason === 'interrupted' && 'The window closed or reloaded while this was working.'}
-            </span>
-            <button className="primary" onClick={continueRun}>
-              <Icon name="send" size={13} /> Continue
-            </button>
-          </div>
-        )}
-        {mcpOpen && (
-          <McpPanel
-            servers={mcp?.servers ?? []}
-            presets={mcp?.presets ?? []}
-            problems={mcp?.problems ?? []}
-            onClose={() => setMcpOpen(false)}
+          <Composer
+            busy={busy}
+            agentState={agentState}
+            activeFile={activeFile}
+            hasSelection={hasSelection}
+            planMode={planMode}
+            agenticMode={agenticMode}
+            autoApproveAll={autoApproveAll}
+            model={model}
+            usage={usage}
+            onTogglePlan={() => setPlanMode((v) => !v)}
+            onSlash={runSlash}
+            onSend={(text, includeActive, mentions, images, files) => send(text, includeActive, mentions, planMode, images, files)}
           />
-        )}
-        <BoardPanel board={board} busy={busy} />
-        <ProcessPanel
-          processes={processes}
-          selected={shownProcess}
-          onSelect={setShownProcess}
-          log={processLog.id === shownProcess ? processLog.text : ''}
-          onAsk={(p) =>
-            send(
-              `Read the output of background process ${p.id} (\`${p.command}\`) with read_process_output and tell me whether anything is wrong.`,
-              false,
-              [],
-              planMode,
-            )
-          }
-        />
-        <ChangedFilesPanel files={chatChanges} turnFiles={changedFiles} busy={busy} />
-        {planReady && !busy && (
-          <div className="notice-bar plan" role="region" aria-label="Plan ready">
-            <span>Plan ready. Review it above, then run it or keep refining.</span>
-            <span className="bar-actions">
-              <button className="primary" onClick={executePlan}>
-                <Icon name="check" /> Execute plan
-              </button>
-              <button onClick={chat.dismissPlan}>Keep planning</button>
-            </span>
-          </div>
-        )}
-
-        <Composer
-          busy={busy}
-          agentState={agentState}
-          activeFile={activeFile}
-          hasSelection={hasSelection}
-          planMode={planMode}
-          agenticMode={agenticMode}
-          autoApproveAll={autoApproveAll}
-          model={model}
-          usage={usage}
-          onTogglePlan={() => setPlanMode((v) => !v)}
-          onSlash={runSlash}
-          onSend={(text, includeActive, mentions, images, files) => send(text, includeActive, mentions, planMode, images, files)}
-        />
+        </div>
       </div>
     </CapabilitiesProvider>
   );

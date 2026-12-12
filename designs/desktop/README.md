@@ -2,45 +2,54 @@
 
 Two folders, and the difference between them is the point.
 
-|                 |                                                                              |
-| --------------- | ---------------------------------------------------------------------------- |
-| **`current/`**  | The UI as it is today, running outside VS Code. **The real shipped bundle.** |
-| **`proposed/`** | A desktop layout. **A hand-written mockup**, not the app.                    |
+|                 |                                                                   |
+| --------------- | ----------------------------------------------------------------- |
+| **`current/`**  | What is **built and shipping**. The real bundle, outside VS Code. |
+| **`proposed/`** | What is still **only a mockup**: a title bar and a left rail.     |
 
-## `current/` — what we have, and why it is not a desktop app
+Of the four changes proposed below, **3 and 4 are done** — the capped text column and the side
+rail. They were the two that needed no Electron, and they improve the sidebar as well. The two
+that remain are the ones that only a window can use.
 
-These four screenshots are the genuine article: `current/preview.html` loads
+## `current/` — the real UI, as it is now
+
+These screenshots are the genuine article: `current/preview.html` loads
 `packages/ui/dist/assets/index.js`, the same file the extension loads, and feeds it a fake host.
-No source file was touched to produce them.
+No source file is touched to produce them.
 
-And that is exactly what they show — **the sidebar, stretched to 1180px.** One column, full
-width, with the panels stacked above the composer.
+Measured in the running app at 1440×900, before and after:
 
-Two things measured in the running app at 1440×900, because an earlier draft of this file
-asserted both from the screenshots and got both wrong:
+|                                 | Before                     | After               |
+| ------------------------------- | -------------------------- | ------------------- |
+| Transcript height, of 900px     | 521 (58%)                  | **708 (79%)**       |
+| Text column                     | full width                 | **760px capped**    |
+| Changed files, processes, board | stacked above the composer | **in a 360px rail** |
 
-- **Vertical space is the real cost.** The window is 900px tall and the transcript gets 521 of
-  them — **58%**. The changed-files panel alone takes 148px, the process bar another 23, and they
-  sit between the transcript and the composer permanently. The reply you are reading is squeezed
-  by a file list you are not.
-- **Line length is a capacity problem, not a current one.** A character is 6.88px, so a
-  full-width bubble holds roughly **200 characters** before wrapping. The longest line in this
-  sample ran to 112. It is not unreadable today; it has no ceiling, so one long paragraph with no
-  code block in it will be.
+The earlier draft of this file asserted two things from the screenshots and got both wrong, so
+they are stated here as measured facts instead:
 
-The panels do **not** scroll away with the transcript — they are siblings of the scroller, not
+- **The cost was vertical, not horizontal.** The panels sat between the transcript and the
+  composer permanently — the changed-files panel alone took 148px of a 900px window. Moving them
+  sideways is what gave the transcript its 21 points back.
+- **Line length was a missing ceiling, not a present problem.** A character is 6.88px, so a
+  full-width bubble held about 200 characters before wrapping; the longest line in this sample
+  ran to 112. Unpleasant at 1440px and worse at 2560px, which is what the cap prevents.
+
+The panels never did scroll away with the transcript — they are siblings of the scroller, not
 children of it. That correction matters, because "they scroll away" was the original argument for
 moving them, and it was not true.
 
-Nothing here is broken. It is a sidebar that has been given more room and has no idea what to do
-with it.
+|                               |                                                      |
+| ----------------------------- | ---------------------------------------------------- |
+| `01-dark.png`                 | Dark, host offering everything                       |
+| `02-light.png`                | Light                                                |
+| `03-high-contrast.png`        | High contrast                                        |
+| `04-dark-no-capabilities.png` | What an Electron window would show today             |
+| `05-sidebar-400.png`          | **The same build at 400px — the sidebar, unchanged** |
 
-|                               |                                          |
-| ----------------------------- | ---------------------------------------- |
-| `01-dark.png`                 | Dark, host offering everything           |
-| `02-light.png`                | Light                                    |
-| `03-high-contrast.png`        | High contrast                            |
-| `04-dark-no-capabilities.png` | What an Electron window would show today |
+That last one is the important one. The rail and the cap live behind a single container query at
+1000px, so at sidebar width the rail generates no box at all (`display: contents`), the body has
+no padding and nothing is capped. The extension view is byte-for-byte what it was.
 
 ## `proposed/` — a layout built for a window
 
@@ -53,50 +62,61 @@ with it.
 | `05-dark-no-capabilities.png` | The same, with the host offering nothing       |
 
 Four structural changes. Same capabilities, same theme, same protocol — only the shape differs.
+Two of them now exist; two do not.
 
-**1. A title bar the app draws itself.** App name on the left, window controls on the right, and
-in the centre a pill naming the folder and branch this window is pointed at. A desktop app can
-have several windows open on different repositories at once, so a window has to say which one it
-is; in the extension the editor answers that question for us.
+**1. A title bar the app draws itself. — _not built_.** App name on the left, window controls on
+the right, and in the centre a pill naming the folder and branch this window is pointed at. A
+desktop app can have several windows open on different repositories at once, so a window has to
+say which one it is; in the extension the editor answers that question for us. This one needs
+`frame: false`, and then the drag region, the window controls and double-click-to-maximise are
+ours to get right on Windows, macOS and Linux — a long tail of platform-specific bugs, and
+nothing to show for it until Electron exists.
 
-**2. A left rail, 280px.** New Session with its shortcut, Automations, then sessions as two-line
-rows — title, then what the session _did_: `+2277 −378`, and when. A list of past chats is far
-more scannable by diff size than by timestamp. Customizations sit in a pinned footer block:
-Overview, Plugins, MCP Servers, Skills, Instructions.
+**2. A left rail, 280px. — _not built_.** New Session with its shortcut, Automations, then
+sessions as two-line rows — title, then what the session _did_: `+2277 −378`, and when. A list of
+past chats is far more scannable by diff size than by timestamp. Customizations sit in a pinned
+footer block: Overview, Plugins, MCP Servers, Skills, Instructions. Today the session list is a
+dropdown in the header, which is the right shape for a 400px sidebar and a waste of a window.
 
-**3. The transcript is capped at 760px and centred.** The window gets wider; the text column does
-not. Everything past 760px becomes margin, which puts a ceiling on line length — at full width a
-bubble holds about 200 characters before wrapping, and nothing stops it growing with the window.
+**3. The transcript capped at 760px and centred. — _built_.** The window gets wider; the text
+column does not. Everything past 760px becomes margin, which puts the ceiling on line length that
+was missing.
 
-**4. A right panel, 360px, plus a status bar.** Changes and Files as tabs, with the process list
-below, and usage in the status bar. Today these are stacked between the transcript and the
-composer, where they cost **vertical** space permanently: at 900px tall the transcript gets 521,
-and the changed-files panel alone takes 148. Moving them sideways is what the extra width should
-buy, and it is why the centre column can afford to be narrow.
+**4. A right rail, 360px. — _built_, minus the trimmings.** The board, the process list and the
+changed files now sit in a 360px rail instead of stacking between the transcript and the
+composer. What is **not** built: the Changes/Files tabs (the rail stacks its panels rather than
+tabbing between them), and the status bar — usage still lives inside the composer, because moving
+it means moving a prop as well as a box.
 
 Capability gating is unchanged and still holds: compare `02` with `05`. "Insert at cursor" and
 "Open in terminal" are **gone, not disabled**, while Copy, Stop and Restart stay — those work
 anywhere. I verified that in the DOM rather than by eye.
 
-## What this would cost
+## What 3 and 4 cost, in the end
 
-Worth being plain about, because the screenshots make it look closer than it is.
+Less than this file first estimated, because the estimate was wrong about the structure.
 
-- **`App.tsx` renders a single column today.** The changed-files and process panels are already
-  direct children of `.app`, siblings of the transcript rather than children of it, so moving
-  them into a right rail is a change of _placement_, not of structure — cheaper than it looked
-  from the screenshots. The usage bar is the exception: it lives inside `Composer`, so putting it
-  in a status bar means moving a prop as well as a box.
-- **A custom title bar means `frame: false`** in the main process, and then the drag region, the
-  window controls and double-click-to-maximise behaviour are ours to get right on Windows, macOS
-  and Linux. The alternative — keeping the OS frame — is free, and loses the workspace pill.
-- **The extension keeps the current layout.** A sidebar is 400px and none of this applies there,
-  so the shell has to be conditional. That is a fork in the UI's structure, and worth agreeing on
-  before it is built rather than after.
+The changed-files and process panels were already direct children of `.app`, siblings of the
+transcript rather than children of it, so moving them was a change of _placement_, not of
+structure. `App.tsx` gained two wrapper elements and no logic. Everything else is CSS.
 
-My honest read: changes 3 and 4 (capped text column, panels lifted out) are most of the benefit
-for a fraction of the cost, and neither needs Electron to exist. Change 1 is the one with a long
-tail of platform-specific bugs.
+**The sidebar is protected by a container query, not a media query.** `@media` asks how big the
+screen is; the question that matters is how much room _this UI_ has, since a 1600px monitor can
+still be showing a 400px sidebar. `.app` declares `container-type: inline-size` and every
+wide-layout rule sits inside `@container (min-width: 1000px)`. Below that, the rail is
+`display: contents` — it generates no box at all and its children lay out exactly as they did
+before the wrapper existed.
+
+Three things only turned up by measuring the running app rather than reading the CSS:
+
+- A `content-box` default made the 760px cap render at 786px, so the text column and the composer
+  disagreed about where their edge was.
+- An empty rail still reserved its 360px, which is the normal state of a fresh chat: no changed
+  files, no processes, no board. The window would have opened with the conversation shoved
+  off-centre against a blank column. Fixed with `.app-rail:empty { display: none }` and a
+  matching `:has()` reset on the padding.
+- The screenshots in `current/` had been loading nothing at all, because moving them into that
+  folder broke the harness's relative paths by one level.
 
 ## Regenerating
 
@@ -134,5 +154,10 @@ real transport and the real reducer all run untouched; only the host is fake. It
 
 ## Status
 
-Nothing in Phase 10E is installed or scaffolded. These exist so the layout can be settled
-_before_ Electron and `electron-builder` are added, and before the UI is restructured to fit it.
+Changes **3 and 4 are built and shipping** — in the extension as well as in any future window,
+since the container query gives the sidebar back exactly what it had. They needed no Electron,
+which is why they went first.
+
+Changes **1 and 2 are not built**, and neither is the rest of 4: the Changes/Files tabs and the
+status bar. Those wait on a decision about Electron, which is still uninstalled —
+`packages/desktop/` is scaffolded and reviewable, but nothing has been fetched.

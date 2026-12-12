@@ -1,7 +1,9 @@
 # One core, many hosts — desktop app plan
 
 > **Status: Phases 10A through 10D are built; 10E has begun — `packages/desktop/` is scaffolded
-> but deliberately not installed, awaiting a decision on adding Electron.** Phase 10 in
+> but deliberately not installed, awaiting a decision on adding Electron, and 10.23a has built
+> the two approved layout changes that need no Electron (a capped text column and a side rail,
+> both behind a container query so the sidebar is untouched).** Phase 10 in
 > `PLAN.md` tracks the steps. What exists today: `packages/core` (84 files, host-independent) and
 > `packages/ui` (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a
 > `@mitram/core/*` alias; the eight ports in `packages/core/ports/`, their VS Code
@@ -482,9 +484,23 @@ provider; the extension behaves identically.
 
   **The shell answers exactly one message.** `ready` gets `capabilities: {}`, which by 10.22's rule means the UI hides every editor-only affordance rather than showing buttons that do nothing. Every other message is ignored on purpose: wiring in a half-working agent would be worse than wiring none, because a window that answers some messages and silently drops others is far harder to reason about than one that states plainly what it cannot do. Still missing before it could run for real: `EditorPort`'s four remaining methods, all of `SystemPort`, and session, settings and secret storage, all currently backed by VS Code APIs.
 
-  Two things it is **not**. It does not render the approved three-column layout from `designs/desktop/proposed/` — `App.tsx` renders a single column, and moving the changed-files, process and usage components into a right panel and status bar is separate work. And it does not ship inside the extension: `packages/desktop/**` and `designs/**` were added to `.vscodeignore`, proven with `vsce ls` rather than assumed — 10 files packaged, 0 from either, and `packages/ui/dist` still present.
+  Two things it is **not**. At the time of writing it rendered the single-column UI; **10.23a** has since built the two layout changes from `designs/desktop/proposed/` that need no Electron, leaving the title bar and the left rail. And it does not ship inside the extension: `packages/desktop/**` and `designs/**` were added to `.vscodeignore`, proven with `vsce ls` rather than assumed — 10 files packaged, 0 from either, and `packages/ui/dist` still present.
 
   2 tests, 1 new mutation: **75/75 caught** across fourteen modules. Suite at **1,285 in 67 files**. Root `typecheck`, `test` and `build` are all untouched by the new package, since none of them look inside it — verified with `electron` absent.
+
+- [x] **10.23a** The two approved layout changes that need no Electron: the transcript capped at 760px and centred, and the board, process list and changed files moved into a 360px side rail. Both of them improve the extension as well, which is why they went ahead of anything Electron-shaped — the window that would benefit most does not exist yet, and these do not wait on it.
+
+  **A container query, not a media query.** `@media` asks how big the screen is. The question that matters here is how much room _this UI_ has, because a 1600px monitor can still be showing a 400px sidebar, and a media query cannot tell the difference — it would hand the sidebar a 360px rail and a capped column. `.app` declares `container-type: inline-size` and every wide rule sits inside `@container (min-width: 1000px)`.
+
+  Below that threshold the rail is `display: contents`: it generates no box at all, and its three children lay out exactly as they did before the wrapper existed. That is the property that let the markup gain a wrapper without the sidebar noticing, and it is why `App.tsx` gained two elements and no logic. The panels were already direct children of `.app`, siblings of the transcript rather than descendants of it, so this was a change of placement rather than of structure — cheaper than `designs/desktop/README.md` first estimated, and the estimate was corrected.
+
+  **Absolute positioning rather than grid**, which is not the obvious choice. Grid looks right until the row count is examined: the body's children vary at runtime — a workspace banner, two kinds of notice bar, the MCP panel — so the rows are implicit, and `grid-row: 1 / -1` resolves `-1` against the _explicit_ grid, which is empty. The rail would have spanned one row instead of the full height, and only when a notice happened to be showing. Absolute positioning does not care how many siblings there are.
+
+  Measured in the running UI at 1440×900, before and after: the transcript went from **521px of 900 (58%) to 708px (79%)**, and the bubble and composer both settle at 760px with their left edges aligned. At 400px the rail measures 0×0, the body has no padding, and `max-width` computes to `none`.
+
+  **Three bugs that only measuring found**, none of them visible in the CSS. A `content-box` default rendered the 760px cap at 786px, so the text column and the composer disagreed about where their edge was. An empty rail still reserved its 360px — which is the normal state of a fresh chat, with no changed files, no processes and no board — so the app would have opened with the conversation shoved off-centre against a blank column; fixed with `.app-rail:empty { display: none }` and a matching `:has()` reset on the padding. And the design screenshots had been loading nothing at all, because moving them into `current/` broke the harness's relative paths by one level.
+
+  Deferred, and stated plainly in the design notes rather than left to be discovered: the Changes/Files tabs (the rail stacks its panels), the status bar (usage lives inside `Composer`, so moving it moves a prop as well as a box), the 280px left rail, and the custom title bar. 9 tests in `test/layout.test.ts`, parsing the stylesheet rather than a browser, since these are questions about which rule sits inside which block. Four hand-written breakages all caught, including `@container` silently becoming `@media`. Suite at **1,294 in 68 files**; **75/75** mutations.
 
 - [ ] **10.24** Project picker: open a folder, a recents list, one window per project. This is `PathsPort.projectStorageDir()` in practice — storage keyed by the folder's real path so two projects never share chat history.
 - [ ] **10.25** Node implementations of all eight ports (table above). `NodeFilePort` is reused as-is.

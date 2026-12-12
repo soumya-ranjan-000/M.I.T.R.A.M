@@ -360,7 +360,17 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   **The shell answers one message.** `ready` gets `capabilities: {}`, which by 10.22's rule hides every editor-only affordance. Everything else is ignored on purpose: a window that answers some messages and silently drops others is harder to reason about than one that says plainly what it cannot do. Still missing before it runs for real: `EditorPort`'s four methods, all of `SystemPort`, and session/settings/secret storage.
 
-  It renders **today's one-column UI**, not the approved three-column layout in `designs/desktop/proposed/` — that is separate work in `App.tsx`. Excluded from the `.vsix`, proven with `vsce ls`: 10 files packaged, 0 from `packages/desktop`, 0 from `designs/`. 2 tests, 1 new mutation: **75/75**. Suite at **1,285 in 67 files**.
+  At the time of writing it rendered today's one-column UI; **10.23a** has since built the two layout changes that needed no Electron. Excluded from the `.vsix`, proven with `vsce ls`: 10 files packaged, 0 from `packages/desktop`, 0 from `designs/`. 2 tests, 1 new mutation: **75/75**. Suite at **1,285 in 67 files**.
+
+- [x] **10.23a** The two approved layout changes that need no Electron: the transcript capped at 760px, and the board, processes and changed files moved into a 360px side rail. Both improve the extension too, which is why they went before anything Electron-shaped.
+
+  **The sidebar is protected by a container query, not a media query.** `@media` asks how big the screen is; the question that matters is how much room _this UI_ has, because a 1600px monitor can still be showing a 400px sidebar. `.app` declares `container-type: inline-size`, and every wide rule sits inside `@container (min-width: 1000px)`. Below that the rail is `display: contents` — it generates no box at all and its three children lay out exactly as they did before the wrapper existed, which is what let `App.tsx` gain two wrappers and no logic.
+
+  Measured in the running UI at 1440×900, before and after: the transcript went from **521px of 900 (58%) to 708px (79%)**, and the bubble and composer both settle at 760px, aligned. At 400px the rail measures 0×0, the body has no padding and nothing is capped.
+
+  **Three bugs that only measuring found.** A `content-box` default rendered the 760px cap at 786px, so the text column and the composer disagreed about their edge. An empty rail still reserved 360px — the normal state of a fresh chat — so the window would have opened with the conversation shoved off-centre against a blank column; fixed with `.app-rail:empty { display: none }` and a matching `:has()` reset. And the design screenshots had been loading nothing at all, because moving them into `current/` broke the harness's relative paths by one level.
+
+  Deferred, and stated plainly in `designs/desktop/README.md`: the Changes/Files tabs, the status bar (usage lives inside `Composer`, so moving it moves a prop as well as a box), the 280px left rail and the custom title bar. 9 tests in `test/layout.test.ts`, four hand-written breakages all caught. Suite at **1,294 in 68 files**; **75/75** mutations.
 
 - [ ] **10.24** Project picker: open a folder, recents, one window per project; storage keyed by the folder's real path so two projects never share history.
 - [ ] **10.25** Node implementations of all eight ports; `NodeFilePort` reused as-is.

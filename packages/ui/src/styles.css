@@ -21,6 +21,25 @@ body {
   display: flex;
   flex-direction: column;
   height: 100%;
+  /* Lets the rules at the bottom of this file ask how wide the UI is. See "Wide layout". */
+  container-type: inline-size;
+}
+.app-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+/*
+ * The side rail: the board, the processes and the changed files.
+ *
+ * `display: contents` is doing real work here. In a sidebar there is no room for a rail, so the
+ * wrapper must leave no trace at all — with `contents` it generates no box and its three children
+ * lay out as though they were still direct children of `.app-body`, in their original order. That
+ * is what lets the narrow layout stay exactly as it was while the markup gains a wrapper.
+ */
+.app-rail {
+  display: contents;
 }
 .sr-only {
   position: absolute;
@@ -2278,4 +2297,87 @@ body.vscode-high-contrast-light .step-group-head {
   margin: 0 10px 8px;
   font-size: 0.88em;
   color: var(--vscode-descriptionForeground);
+}
+
+/* ---------- Wide layout ---------- */
+/*
+ * Everything above is the sidebar, and stays the sidebar. Below 1000px not one of these rules
+ * applies, so the extension view is untouched by all of it.
+ *
+ * A container query, not a media query: the question is how much room *this UI* has, not how big
+ * the screen is. A 1600px monitor can still be showing a 400px sidebar, and `@media` cannot tell
+ * the difference. `.app` declares `container-type: inline-size` for exactly this.
+ */
+@container (min-width: 1000px) {
+  /*
+   * The rail is taken out of the flow rather than placed in a grid column.
+   *
+   * Grid looks like the obvious fit until the row count is examined: the body's children vary at
+   * runtime — a workspace banner, two kinds of notice bar, the MCP panel — so the rows are
+   * implicit, and `grid-row: 1 / -1` resolves `-1` against the *explicit* grid, which is empty.
+   * The rail would quietly span one row instead of the full height, and only when a notice
+   * happened to be showing. Absolute positioning is immune to how many siblings there are.
+   */
+  .app-body {
+    position: relative;
+    padding-right: 360px;
+  }
+
+  /*
+   * No rail when there is nothing to put in it.
+   *
+   * All three panels return `null` when they have nothing to show, which is the normal state of
+   * a fresh chat: no changed files, no processes, no board. Without this the window reserves
+   * 360px for an empty box and the conversation sits off-centre against a blank column — the
+   * first thing anyone would see on opening the app.
+   *
+   * `:empty` is exact here because React renders no node at all for a `null` component, and JSX
+   * leaves no stray text nodes between elements.
+   */
+  .app-rail:empty {
+    display: none;
+  }
+
+  .app-body:has(.app-rail:empty) {
+    padding-right: 0;
+  }
+
+  .app-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 360px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 10px 0;
+    background: var(--vscode-sideBar-background);
+    border-left: 1px solid var(--vscode-panel-border);
+  }
+
+  /*
+   * Cap the text, not the window.
+   *
+   * Applied to the transcript's children rather than to the scroller itself, so the scrollbar
+   * stays at the edge of the window where it belongs while the content sits in the middle. At
+   * full width a bubble holds around 200 characters before wrapping, and nothing was stopping
+   * that growing with the window.
+   */
+  .messages > *,
+  .composer-wrap,
+  .notice-bar {
+    width: 100%;
+    max-width: 760px;
+    margin-inline: auto;
+    /*
+     * Without this the cap is wrong by exactly the padding and border: these boxes are
+     * `content-box`, so a bubble with 12px padding and a 1px border measured 786px against a
+     * 760px cap. Everything in the column has to agree on what "760" counts, or the edges do not
+     * line up with each other.
+     */
+    box-sizing: border-box;
+  }
 }
