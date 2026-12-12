@@ -196,10 +196,73 @@ const approvalLedgerMutations = [
   },
 ];
 
+/**
+ * The add-server wizard. The first of these is the one that matters most: a server's API key is
+ * typed into a native password box and must never reach the renderer or the settings file.
+ */
+const addServerFlowMutations = [
+  {
+    what: 'the API key is typed in the clear',
+    edits: [{ find: `    password: true,\n    validate: required('A key'),`, replace: `    validate: required('A key'),` }],
+    expect: 'always hides the key while it is typed',
+  },
+  {
+    what: 'the server is written to settings before its key is saved',
+    edits: [
+      {
+        find: `  if (preset.secret && !(await askKey(deps, id, preset.secret.label, preset.secret.hint))) return CANCELLED;\n\n  await deps.store.add(id, buildEntry(preset, answers));`,
+        replace: `  await deps.store.add(id, buildEntry(preset, answers));\n  if (preset.secret && !(await askKey(deps, id, preset.secret.label, preset.secret.hint))) return CANCELLED;`,
+      },
+    ],
+    expect: 'saves the key before writing the server',
+  },
+  {
+    what: 'browser sign-in is offered for a local command, which has no browser',
+    edits: [
+      {
+        find: `      ...(local ? [] : [{ id: 'oauth',`,
+        replace: `      ...(false ? [] : [{ id: 'oauth',`,
+      },
+    ],
+    expect: 'offers browser sign-in only for a remote server',
+  },
+  {
+    what: 'the typed name is used as the id, so one server can overwrite another',
+    edits: [{ find: `  const id = deps.store.freeId(name);`, replace: `  const id = name;` }],
+    expect: 'turns the typed name into an id that is free',
+  },
+  {
+    what: 'a folder is written exactly as it was typed, quotes and all',
+    edits: [
+      {
+        find: `  return folder ? (normalizeDirectory(value, deps.pathEnv) ?? value.trim()) : value.trim();`,
+        replace: `  return value.trim();`,
+      },
+    ],
+    expect: 'writes a folder in the form this platform expects',
+  },
+  {
+    what: 'declining the no-display warning carries on anyway',
+    edits: [{ find: `    if (!ok) return CANCELLED;\n  }\n  return picked.id;`, replace: `  }\n  return picked.id;` }],
+    expect: 'abandons that option when the warning is declined',
+  },
+  {
+    what: 'any host containing "localhost" counts as this machine',
+    edits: [
+      {
+        find: `    const local = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';`,
+        replace: `    const local = parsed.hostname.includes('localhost') || parsed.hostname.includes('127.0.0.1');`,
+      },
+    ],
+    expect: 'refuses a host that merely looks local',
+  },
+];
+
 const suites = [
   { target: 'packages/core/session/RunQueue.ts', tests: 'test/runQueue.test.ts', mutations: runQueueMutations },
   { target: 'packages/core/safety/autoApproval.ts', tests: 'test/autoApproval.test.ts', mutations: autoApprovalMutations },
   { target: 'packages/core/safety/approvalLedger.ts', tests: 'test/approvalLedger.test.ts', mutations: approvalLedgerMutations },
+  { target: 'packages/core/mcp/addServerFlow.ts', tests: 'test/addServerFlow.test.ts', mutations: addServerFlowMutations },
 ];
 
 let total = 0;

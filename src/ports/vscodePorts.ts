@@ -4,7 +4,7 @@
 // provides. Anything with a decision in it belongs in core, not here.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { ConfigPort, Disposable, KeyValuePort, PathsPort, SecretsPort } from '@mitram/core/ports';
+import type { ConfigPort, Disposable, KeyValuePort, PathsPort, PromptsPort, SecretsPort } from '@mitram/core/ports';
 
 const SECTION = 'mitram';
 
@@ -77,6 +77,67 @@ export function createPathsPort(context: vscode.ExtensionContext): PathsPort {
     projectStorageDir: () => context.storageUri?.fsPath ?? path.join(context.globalStorageUri.fsPath, 'no-workspace'),
     globalStorageDir: () => context.globalStorageUri.fsPath,
     workspaceRoot: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+  };
+}
+
+/**
+ * Questions asked natively, in the editor's own UI.
+ *
+ * `ignoreFocusOut` is set on every input: these prompts are the only way an MCP server's API key
+ * is entered, and a click on another window must not throw away a half-typed one.
+ *
+ * Nothing here decides anything. Which question comes next, and what counts as a valid answer,
+ * belong to the flow in core; this only renders them.
+ */
+export function createPromptsPort(): PromptsPort {
+  return {
+    async pick(items, options) {
+      const picked = await vscode.window.showQuickPick(
+        items.map((item) => ({ label: item.label, description: item.description, detail: item.detail, item })),
+        { title: options?.title, placeHolder: options?.placeholder, matchOnDetail: true, ignoreFocusOut: true },
+      );
+      return picked?.item;
+    },
+
+    input(options) {
+      return Promise.resolve(
+        vscode.window.showInputBox({
+          title: options.title,
+          prompt: options.prompt,
+          placeHolder: options.placeholder,
+          value: options.value,
+          password: options.password,
+          ignoreFocusOut: true,
+          // The port returns undefined for "fine"; VS Code wants null. Keeping the prompt open
+          // on a bad value is the behaviour both sides mean.
+          validateInput: options.validate ? (text) => options.validate!(text) ?? null : undefined,
+        }),
+      );
+    },
+
+    async confirm(message, options) {
+      const confirm = options?.confirmLabel ?? 'OK';
+      // Modal: a question that guards something destructive must not be missable in a corner.
+      const show = options?.destructive ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+      const answer = await show(message, { modal: true, detail: options?.detail }, confirm);
+      return answer === confirm;
+    },
+
+    async message(kind, text, ...actions) {
+      const show =
+        kind === 'error' ? vscode.window.showErrorMessage : kind === 'warn' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+      return await show(text, ...actions);
+    },
+
+    async openFiles(options) {
+      const picked = await vscode.window.showOpenDialog({
+        title: options?.title,
+        canSelectMany: options?.many ?? false,
+        canSelectFolders: options?.folders ?? false,
+        canSelectFiles: !options?.folders,
+      });
+      return picked?.map((uri) => uri.fsPath);
+    },
   };
 }
 

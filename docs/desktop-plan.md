@@ -347,7 +347,18 @@ Moves to core:
 
   `scripts/mutation-check.mjs` now covers `RunQueue`, `autoApproval` and `approvalLedger`: **18/18 caught**. One mutation survived at first — "aborting overwrites an answer that already arrived" — and the reason is worth keeping. A promise keeps its first value, so `resolve()` is idempotent and a stray second `resolve('reject')` could never have changed the decision the test asserted. The guard's real job is preventing a **second settle**: without it the abort settles the request again and the UI is told to clear a card it has already cleared. The test now asserts that, and it generalises the lesson from 10.15 — assert the effect the guard actually protects, not a value something else already guarantees.
 
-- [ ] **10.17** The MCP add-server **flow** as a step machine driven by `PromptsPort` (286–542): which question comes next, validation, `freeId`, `buildEntry`. The questions stay native in both hosts, so the key never reaches the renderer.
+- [x] **10.17** The MCP add-server **flow** as a step machine driven by `PromptsPort`. **Done whole**, unlike the two steps before it, because every question the wizard asks goes through the port — there was no host-bound remainder to leave behind.
+  - `core/mcp/addServerFlow.ts` — which question comes next, what counts as a valid answer, `freeId`, `buildEntry`. The host's `addFromPreset`, `askPresetChoice` and `addCustomMcpServer` are gone, along with `examplePath` and six imports that went dead with them. 41 tests, seven rules mutation-checked.
+  - `createPromptsPort()` in `src/ports/vscodePorts.ts` — **the first port implementation actually written**, rather than specified in 10B and left for later. That deferral paid off: it was written against a real consumer, so its shape is what the flow needs rather than what seemed plausible in the abstract. `ignoreFocusOut` is set on every prompt, because these are the only way a server's key is entered and a click on another window must not discard a half-typed one.
+
+  The security rule this step exists for: a server's API key is typed into a native password box, goes straight to secret storage, and is **never** written into the settings entry nor returned to the caller. The second half matters because the caller posts its result to the webview — a key in the return value would end up in the renderer. Both halves are held by tests, and by mutations that fail if either is broken (`the API key is typed in the clear`, `the server is written to settings before its key is saved`).
+
+  Nothing is written until every question is answered, so a wizard abandoned halfway leaves neither a half-configured server nor an orphan key behind — eleven cancellation points are tested, one per question.
+
+  Still in the host, correctly: `promptMcpKey`, which "Set API key" on an existing server still uses, and the post-add work — trust, refresh, the OAuth sign-in. `SystemPort` and `EditorPort` still have **no** VS Code implementation; they follow in a later step.
+
+  `scripts/mutation-check.mjs` now covers four modules: **25/25 caught**, with all seven new mutations caught first time and no survivors or `INVALID` results — the first clean run of the four.
+
 - [ ] **10.18** Diff **data**: computing before/after from `tool.propose`, `ChangeLog` and `chatChanges.original` moves to core; rendering stays in the host (`EditorPort.showDiff`).
 
 Stays in `packages/vscode/`: webview hosting + CSP/nonce HTML, the `showQuickPick`/`showInputBox`

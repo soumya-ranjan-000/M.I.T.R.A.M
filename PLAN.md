@@ -285,7 +285,14 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   Still in the host, for a later step: command-rule storage, the background-process panel state, the task list, model-selection state, attachment assembly, and `@`-mention search (`workspace.findFiles` → the existing `walkFiles`).
 
-- [ ] **10.17** The MCP add-server **flow** as a step machine over `PromptsPort`; the questions stay native in both hosts so an API key never reaches the renderer.
+- [x] **10.17** The MCP add-server **flow** as a step machine over `PromptsPort`. Done whole, unlike the two steps before it, because every question the wizard asks goes through the port:
+  - `core/mcp/addServerFlow.ts` — which question comes next, what counts as a valid answer, `freeId`, `buildEntry`. 41 tests, seven rules mutation-checked.
+  - `createPromptsPort()` in `src/ports/vscodePorts.ts` — the first port implementation actually written, rather than specified and left for later. `ignoreFocusOut` is set on every prompt: these are the only way a server's key is entered, and a click on another window must not discard a half-typed one.
+
+  A server's API key is typed into a native password box, goes straight to secret storage, and is never written into the settings entry nor returned to the caller — which matters because the caller posts its result to the webview. Both halves are held by tests, and by mutations that fail if either is broken.
+
+  The host kept `promptMcpKey`, which "Set API key" still uses, and its post-add work: trust, refresh, the OAuth sign-in. `System` and `Editor` still have no VS Code implementation; they follow in a later step.
+
 - [ ] **10.18** Diff **data** (before/after from `tool.propose`, `ChangeLog`, `chatChanges`) to core; rendering stays in the host.
 
 **Phase 10D: UI transport + theme**

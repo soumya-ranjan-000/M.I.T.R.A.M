@@ -38,10 +38,9 @@ import { Notifier } from '@mitram/core/notifications/Notifier';
 import { VoiceSession, startVoiceSession } from '@mitram/core/voice/voiceServer';
 import { endpointProblem, transcribe } from '@mitram/core/voice/transcribe';
 import { appWindowArgs, findAppBrowser } from '@mitram/core/voice/appWindow';
-import { McpConfigStore, McpServerEntry } from '@mitram/core/mcp/McpConfigStore';
+import { McpConfigStore } from '@mitram/core/mcp/McpConfigStore';
 import { McpManager } from '@mitram/core/mcp/McpManager';
-import { normalizeDirectory } from '@mitram/core/mcp/paths';
-import { MCP_PRESETS, McpPreset, PresetField, buildEntry, hasDesktopDisplay } from '@mitram/core/mcp/presets';
+import { MCP_PRESETS } from '@mitram/core/mcp/presets';
 import { McpTrustStore } from '@mitram/core/storage/mcpTrust';
 import { isMcpToolName } from '@mitram/core/mcp/naming';
 import { mcpDestructiveReason } from '@mitram/core/safety/mcpDestructive';
@@ -76,6 +75,8 @@ import { RunQueue } from '@mitram/core/session/RunQueue';
 import { resolveProvider } from '@mitram/core/agent/resolveProvider';
 import { createAutoApproval } from '@mitram/core/safety/autoApproval';
 import { ApprovalLedger } from '@mitram/core/safety/approvalLedger';
+import { addMcpServer as addMcpServerFlow } from '@mitram/core/mcp/addServerFlow';
+import { createPromptsPort } from '../ports/vscodePorts';
 
 const SLOT_NOTE = 'Waiting for another chat to finish…';
 /** How often the list of chats working out of sight is refreshed while they work. */
@@ -112,6 +113,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly queue: RunQueue;
   /** The tool calls waiting for the user's answer, per chat. */
   private readonly approvals: ApprovalLedger;
+  /** Questions asked in the editor's own UI, never in the webview. */
+  private readonly prompts = createPromptsPort();
   /** Runs working at once across chats; more wait their turn. */
   private readonly runSlots = new Slots(() => readSettings(this.config).maxConcurrentRuns);
   private tasksTimer?: NodeJS.Timeout;
@@ -261,23 +264,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async addMcpServer(): Promise<void> {
     if (!this.mcpConfig) return;
 
-    const items: (vscode.QuickPickItem & { preset?: McpPreset })[] = [
-      ...MCP_PRESETS.map((preset) => ({
-        label: preset.label,
-        detail: preset.description,
-        description: preset.secret ? 'needs an API key' : undefined,
-        preset,
-      })),
-      { label: 'Custom…', detail: 'Enter a command or URL yourself.' },
-    ];
-    const picked = await vscode.window.showQuickPick(items, {
-      title: 'Add MCP server',
-      placeHolder: 'Choose a server to add',
-      matchOnDetail: true,
+    // The questions are asked natively, through the port; which one comes next, and what counts
+    // as a valid answer, belong to the flow in core.
+    const added = await addMcpServerFlow({
+      prompts: this.prompts,
+      store: this.mcpConfig,
+      saveKey: (id, key) => this.secrets.setMcpKey(id, key),
+      pathEnv: { platform: process.platform, home: os.homedir(), env: process.env, base: workspaceRoot() },
+      isDirectory,
+      platform: process.platform,
+      env: process.env,
     });
-    if (!picked) return;
-
-    const added = picked.preset ? await this.addFromPreset(picked.preset) : await this.addCustomMcpServer();
     if (!added) return;
 
     // A server the user just added is one they mean to run.
@@ -291,164 +288,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       await this.mcp?.signIn(added);
       this.postMcpStatus();
     }
-  }
-
-  /** Asks for a preset's fields and key, then writes it to settings. Returns the new server id. */
-  private async addFromPreset(preset: McpPreset): Promise<string | undefined> {
-    const answers: Record<string, string> = {};
-    for (const field of preset.fields ?? []) {
-      if (field.kind === 'choice') {
-        const choice = await this.askPresetChoice(preset, field);
-        if (choice === undefined) return undefined;
-        answers[field.id] = choice;
-        continue;
-      }
-      const folder = field.kind === 'directory';
-      const pathEnv = { platform: process.platform, home: os.homedir(), env: process.env, base: workspaceRoot() };
-      const value = await vscode.window.showInputBox({
-        title: `Add ${preset.label}`,
-        prompt: field.label,
-        placeHolder: folder ? examplePath() : field.placeholder,
-        // `hint` explains where to find the value, so keep it visible while typing.
-        ignoreFocusOut: true,
-        // A folder defaults to the open project, which is what people almost always mean.
-        value: folder ? workspaceRoot() : field.id === 'url' ? field.placeholder : undefined,
-        validateInput: (text) => {
-          if (!text.trim()) return `${field.label} is required.`;
-          if (!folder) return null;
-          const dir = normalizeDirectory(text, pathEnv);
-          if (!dir) return 'Enter the full path of a folder, e.g. ' + examplePath();
-          return isDirectory(dir) ? null : `"${dir}" is not a folder that exists on this machine.`;
-        },
-      });
-      if (value === undefined) return undefined;
-      // Written the way this platform's programs expect: no quotes, one kind of slash, no trailing one.
-      answers[field.id] = folder ? (normalizeDirectory(value, pathEnv) ?? value.trim()) : value.trim();
-    }
-
-    const id = this.mcpConfig!.freeId(preset.id);
-    if (preset.secret && !(await this.promptMcpKey(id, preset.secret.label, preset.secret.hint))) return undefined;
-
-    await this.mcpConfig!.add(id, buildEntry(preset, answers));
-    return id;
-  }
-
-  /**
-   * Offers a `choice` field's options. An option that needs a desktop display is confirmed first on
-   * a machine without one, because the server would otherwise be written now and fail later, in the
-   * middle of a conversation, where the reason is far less obvious.
-   */
-  private async askPresetChoice(preset: McpPreset, field: PresetField): Promise<string | undefined> {
-    const picked = await vscode.window.showQuickPick(
-      (field.choices ?? []).map((choice) => ({ label: choice.label, detail: choice.detail, choice })),
-      { title: `Add ${preset.label}`, placeHolder: field.label, ignoreFocusOut: true },
-    );
-    if (!picked) return undefined;
-
-    if (picked.choice.requiresDisplay && !hasDesktopDisplay(process.platform, process.env)) {
-      const anyway = 'Add anyway';
-      const answer = await vscode.window.showWarningMessage(
-        `This machine has no desktop display, so "${picked.choice.label}" cannot open one. The server will report an error instead of falling back to a hidden browser.`,
-        { modal: true },
-        anyway,
-      );
-      if (answer !== anyway) return undefined;
-    }
-    return picked.choice.value;
-  }
-
-  /** The "Custom…" path: a command line or a URL, typed by the user. */
-  private async addCustomMcpServer(): Promise<string | undefined> {
-    const kind = await vscode.window.showQuickPick(
-      [
-        { label: 'Local command', detail: 'Run a server on this machine, e.g. npx -y @playwright/mcp@latest', local: true },
-        { label: 'Remote URL', detail: 'Connect to a server over https', local: false },
-      ],
-      { title: 'Add MCP server', placeHolder: 'How should M.I.T.R.A.M reach this server?' },
-    );
-    if (!kind) return undefined;
-
-    const name = await vscode.window.showInputBox({
-      title: 'Add MCP server',
-      prompt: 'A short name for this server',
-      placeHolder: 'my-server',
-      ignoreFocusOut: true,
-      validateInput: (text) => (text.trim() ? null : 'A name is required.'),
-    });
-    if (name === undefined) return undefined;
-
-    const entry: McpServerEntry = {};
-    if (kind.local) {
-      const command = await vscode.window.showInputBox({
-        title: 'Add MCP server',
-        prompt: 'The command that starts the server',
-        placeHolder: 'npx -y @playwright/mcp@latest',
-        ignoreFocusOut: true,
-        validateInput: (text) => (text.trim() ? null : 'A command is required.'),
-      });
-      if (command === undefined) return undefined;
-      // Split on whitespace: good enough for the "program arg arg" form these commands take.
-      const parts = command.trim().split(/\s+/);
-      entry.command = parts[0];
-      if (parts.length > 1) entry.args = parts.slice(1);
-    } else {
-      const url = await vscode.window.showInputBox({
-        title: 'Add MCP server',
-        prompt: 'The server URL',
-        placeHolder: 'https://mcp.example.com/mcp',
-        ignoreFocusOut: true,
-        validateInput: (text) => {
-          const value = text.trim();
-          if (!value) return 'A URL is required.';
-          try {
-            const parsed = new URL(value);
-            const local = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-            return parsed.protocol === 'https:' || local ? null : 'The URL must use https, unless it points at localhost.';
-          } catch {
-            return 'That is not a valid URL.';
-          }
-        },
-      });
-      if (url === undefined) return undefined;
-      entry.url = url.trim();
-    }
-
-    const id = this.mcpConfig!.freeId(name);
-    const wantsKey = await vscode.window.showQuickPick(
-      [
-        { label: 'No authentication', needsKey: false, oauth: false },
-        { label: 'API key', detail: 'Stored in VS Code secret storage, never in settings.json', needsKey: true, oauth: false },
-        ...(kind.local
-          ? []
-          : [{ label: 'Sign in with your browser (OAuth)', detail: 'For servers such as Atlassian and Sentry that offer it. No key to paste', needsKey: false, oauth: true }]),
-      ],
-      { title: `Add ${id}`, placeHolder: 'Does this server need an API key?' },
-    );
-    if (!wantsKey) return undefined;
-
-    if (wantsKey.oauth) entry.auth = { kind: 'oauth' };
-
-    if (wantsKey.needsKey) {
-      const header = kind.local
-        ? await vscode.window.showInputBox({
-            title: `Add ${id}`,
-            prompt: 'Name of the environment variable that holds the key',
-            placeHolder: 'API_TOKEN',
-            ignoreFocusOut: true,
-            validateInput: (text) => (text.trim() ? null : 'A name is required.'),
-          })
-        : 'Authorization';
-      if (header === undefined) return undefined;
-      entry.auth = kind.local
-        ? { kind: 'env', name: header.trim() }
-        : { kind: 'header', name: 'Authorization', format: 'Bearer {key}' };
-      if (!(await this.promptMcpKey(id, `API key for ${id}`, 'Stored in VS Code secret storage, never in settings.json.'))) {
-        return undefined;
-      }
-    }
-
-    await this.mcpConfig!.add(id, entry);
-    return id;
   }
 
   /** Prompts for a server's API key and stores it. The key never leaves the host. */
@@ -1964,11 +1803,6 @@ function openAppWindow(url: string): Promise<boolean> {
 
 function workspaceRoot(): string | undefined {
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-}
-
-/** A sample folder in this platform's own style, for prompts and error messages. */
-function examplePath(): string {
-  return process.platform === 'win32' ? 'C:\\Users\\you\\projects' : '/home/you/projects';
 }
 
 function isDirectory(dir: string): boolean {
