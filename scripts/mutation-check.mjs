@@ -488,6 +488,179 @@ const transportMutations = [
   },
 ];
 
+const chatStateMutations = [
+  {
+    what: 'the run clock restarts for a message sent mid-run',
+    edits: [
+      {
+        find: `  return { ...state, budget: null, error: null, busy: true, busySince: state.busy ? state.busySince : now };`,
+        replace: `  return { ...state, budget: null, error: null, busy: true, busySince: now };`,
+      },
+    ],
+    expect: 'keeps running from when the turn began, for a message sent mid-run',
+  },
+  {
+    what: 'every finished run offers a plan, including ordinary ones',
+    edits: [{ find: `        planReady: state.planTurn ? true : state.planReady,`, replace: `        planReady: true,` }],
+    expect: 'offers nothing when the run that ended was an ordinary one',
+  },
+  {
+    what: 'a notice clears the status note, as though the agent had started replying',
+    edits: [
+      {
+        find: `  const statusNote = events.some((event) => event.type !== 'notice') ? '' : state.statusNote;`,
+        replace: `  const statusNote = '';`,
+      },
+    ],
+    expect: 'survives a notice, which is not the agent speaking',
+  },
+  {
+    what: 'real output no longer clears the status note when a notice shares its frame',
+    edits: [
+      {
+        find: `  const statusNote = events.some((event) => event.type !== 'notice') ? '' : state.statusNote;`,
+        replace: `  const statusNote = events.every((event) => event.type !== 'notice') ? '' : state.statusNote;`,
+      },
+    ],
+    expect: 'is cleared by a batch that contains real output as well as notices',
+  },
+  {
+    what: 'loading another chat leaves the old run looking busy',
+    edits: [
+      {
+        find: `        steering: 0,
+        busy: false,
+        error: null,
+      };`,
+        replace: `        steering: 0,
+        error: null,
+      };`,
+      },
+    ],
+    expect: 'shows the new transcript and nothing left from the old one',
+  },
+  {
+    what: "a chatty process's log grows without bound",
+    edits: [
+      {
+        find: `          : { id, text: (state.processLog.text + text).slice(-MAX_LIVE_OUTPUT_CHARS) };`,
+        replace: `          : { id, text: state.processLog.text + text };`,
+      },
+    ],
+    expect: 'keeps only the most recent output of a chatty process',
+  },
+  {
+    what: "output from a newly watched process is appended to the previous one's log",
+    edits: [{ find: `        reset || state.processLog.id !== id`, replace: `        reset` }],
+    expect: 'replaces the log when a different process is watched',
+  },
+  {
+    what: 'a retry adds a message the user never sent',
+    edits: [
+      {
+        find: `      return startRun(action.message ? { ...state, messages: [...state.messages, action.message] } : state, action.now);`,
+        replace: `      return startRun({ ...state, messages: [...state.messages, action.message ?? { role: 'user', text: 'Retry.' }] }, action.now);`,
+      },
+    ],
+    expect: 'adds no message when a run is retried',
+  },
+  {
+    what: 'every chat in the window shares one board',
+    // Two edits: the shared constant has to exist for the mutant to compile, which is the point
+    // — this is exactly what the code would look like, and it type-checks perfectly well.
+    edits: [
+      {
+        find: `export function initialChatState(): ChatState {`,
+        replace: `const SHARED_BOARD = emptyBoard();
+export function initialChatState(): ChatState {`,
+      },
+      { find: `    board: emptyBoard(),`, replace: `    board: SHARED_BOARD,` },
+    ],
+    expect: 'gives each new state its own board',
+  },
+  {
+    what: 'an event with no field of its own falls through and is treated as a transcript event',
+    edits: [
+      {
+        find: `    default:
+      // Events this view does not act on (the composer handles its own) leave it unchanged.
+      return state;`,
+        replace: `    default:
+      return applyHostEvents(state, [event]);`,
+      },
+    ],
+    expect: 'ignores an event it has no field for',
+  },
+];
+
+const composerInputMutations = [
+  {
+    what: 'an "@" in the middle of a word starts a mention',
+    edits: [{ find: `export const MENTION_RE = /(^|\\s)@([^\\s@]*)$/;`, replace: `export const MENTION_RE = /()@([^\\s@]*)$/;` }],
+    expect: 'ignores an "@" in the middle of a word, so an email or a decorator is not a file search',
+  },
+  {
+    what: 'choosing a file throws away whatever was typed after the caret',
+    edits: [{ find: `  return before + text.slice(caret);`, replace: `  return before;` }],
+    expect: 'keeps everything typed after the caret',
+  },
+  {
+    what: 'a file too big for the budget ends the batch, so smaller ones after it are lost',
+    edits: [
+      {
+        find: `    if (attachmentsFit(images, [...files, file])) files.push(file);
+    else problem = TOO_LARGE;`,
+        replace: `    if (attachmentsFit(images, [...files, file])) files.push(file);
+    else {
+      problem = TOO_LARGE;
+      break;
+    }`,
+      },
+    ],
+    expect: 'skips one file that busts the size budget but still takes a smaller one after it',
+  },
+  {
+    what: 'the image count limit is not clamped, so a negative room slices off the wrong end',
+    edits: [{ find: `  const room = Math.max(0, MAX_IMAGES - images.length);`, replace: `  const room = MAX_IMAGES - images.length;` }],
+    expect: 'reports no room at all rather than a negative one when the limit is already past',
+  },
+  {
+    what: 'images accepted earlier in the batch are not counted, so together they bust the budget',
+    edits: [{ find: `  return attachmentsFit([...images, ...added, image], files);`, replace: `  return attachmentsFit([...images, image], files);` }],
+    expect: 'counts the images accepted earlier in the same batch, not just the attached ones',
+  },
+  {
+    what: 'the last complaint is shown instead of the first',
+    edits: [{ find: `  return problems.length > 0 ? problems[0] : null;`, replace: `  return problems.length > 0 ? problems[problems.length - 1] : null;` }],
+    expect: 'shows the first thing that went wrong, not the last',
+  },
+  {
+    what: 'the menu cursor wraps with the naive formula, giving NaN for an empty list',
+    edits: [{ find: `  if (length <= 0) return 0;`, replace: `` }],
+    expect: 'stays at 0 for an empty menu instead of producing NaN',
+  },
+  {
+    what: 'a slash command is run even when something is attached',
+    edits: [{ find: `  const command = attached === 0 ? parseSlash(trimmed) : null;`, replace: `  const command = parseSlash(trimmed);` }],
+    expect: 'sends "/undo" as ordinary text when something is attached',
+  },
+  {
+    what: 'a file deleted from the text is attached anyway',
+    edits: [
+      {
+        find: `  return { kind: 'message', text: trimmed, mentions: mentions.filter((m) => trimmed.includes(\`@\${m}\`)) };`,
+        replace: `  return { kind: 'message', text: trimmed, mentions };`,
+      },
+    ],
+    expect: 'drops a mention the person deleted from the text again',
+  },
+  {
+    what: 'an empty message is sent when nothing is attached either',
+    edits: [{ find: `  if (!trimmed && attached === 0) return { kind: 'none' };`, replace: `  if (false) return { kind: 'none' };` }],
+    expect: 'does nothing for a message with no text and nothing attached',
+  },
+];
+
 const suites = [
   { target: 'packages/core/session/RunQueue.ts', tests: 'test/runQueue.test.ts', mutations: runQueueMutations },
   { target: 'packages/core/session/taskList.ts', tests: 'test/sessionViews.test.ts', mutations: taskListMutations },
@@ -499,6 +672,8 @@ const suites = [
   { target: 'packages/core/safety/approvalLedger.ts', tests: 'test/approvalLedger.test.ts', mutations: approvalLedgerMutations },
   { target: 'packages/core/mcp/addServerFlow.ts', tests: 'test/addServerFlow.test.ts', mutations: addServerFlowMutations },
   { target: 'packages/core/diff/diffView.ts', tests: 'test/diffView.test.ts', mutations: diffViewMutations },
+  { target: 'packages/core/protocol/chatState.ts', tests: 'test/chatState.test.ts', mutations: chatStateMutations },
+  { target: 'packages/core/protocol/composerInput.ts', tests: 'test/composerInput.test.ts', mutations: composerInputMutations },
   {
     target: 'packages/ui/src/batcher.ts',
     tests: 'packages/ui/src/__tests__/batcher.test.ts',

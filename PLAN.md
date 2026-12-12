@@ -316,7 +316,19 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   UI tests live in `packages/ui/src/__tests__/`, not `test/`: the root `tsconfig` has no DOM lib, so a test touching the renderer cannot be type-checked from there. `vitest.config.ts` includes both, and `scripts/mutation-check.mjs` now takes a per-suite typecheck project, since the UI is a separate one. Ten core modules plus these two: **51/51 caught**, all seven new mutations caught first time.
 
-- [ ] **10.20** Extract the host-event state machine from `App.tsx` into `useChatSession(transport)`, and the composer's pure input logic into testable modules — the parts a mobile client would reuse.
+- [x] **10.20** The host-event state machine and the composer's input logic are out of the components. `App.tsx` is down from 598 lines to **437**: 23 `useState` calls and a 105-line `switch` became one `useChatSession()` call.
+  - `core/protocol/chatState.ts` — `ChatState` plus `applyChatAction`, a reducer over plain data. The 105-line switch now lives here, where it can be tested without a browser.
+  - `core/protocol/composerInput.ts` — mentions, attachment limits, menu-cursor arithmetic and send gating, as small pure functions.
+  - `ui/src/useChatSession.ts` — the thin React part: hold the state, subscribe while mounted, batch bursts into one render.
+
+  **The reducer went in `core`, not beside the hook,** because a React hook is exactly what a non-React client cannot reuse, and reuse is the entire point of the step. What stayed in `App.tsx` is what the host never sends: plan mode, which panels are open, scroll position and the DOM refs behind the pinned-request bar.
+
+  `planTurn` and `busyRef` were refs holding state the view genuinely depends on — a ref is a way of saying "re-render must not see this", which was never true of either. They are reducer fields now, which is what let the "a finished run only offers a plan if it _was_ a planning run" rule be pinned in a test.
+
+  **A mutation survived, and it was mine.** The test for "loading another chat clears the old run" seeded its state with an `error` event — but `error` already sets `busy: false`, so the assertion passed whether or not `loadMessages` cleared it. The fix restarts the run after the error and asserts `busy: true` before loading. Fourth time this project has been bitten by a test that passes because a _second_ rule happens to agree with the one under test; it is why the mutation check exists.
+
+  72 tests (36 each), 20 rules mutation-checked. Fourteen modules: **71/71 caught**. The suite is at **1,272 tests in 66 files**, up from 1,200 in 64 before 10.19.
+
 - [ ] **10.21** `theme/standalone.css`: the 69 `--vscode-*` variables defined for light, dark and high contrast, so the same bundle renders outside a webview.
 - [ ] **10.22** Capability flags at `ready`: hide "Insert at cursor", "Open in editor" and "Open in terminal" where the host does not offer them.
 

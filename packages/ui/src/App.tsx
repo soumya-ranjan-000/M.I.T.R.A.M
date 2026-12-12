@@ -1,23 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { describeActivity } from '@mitram/core/protocol/activity';
-import { MAX_LIVE_OUTPUT_CHARS, applyHostEvent } from '@mitram/core/protocol/displayReducer';
-import {
-  SUBAGENT_TOOL,
-  type Board,
-  type ChangedFileView,
-  type DisplayMessage,
-  type HostToWebview,
-  type FileAttachment,
-  type ImageAttachment,
-  type McpPresetView,
-  type McpServerView,
-  type PauseReason,
-  type ProcessView,
-  type SessionSummary,
-  type TaskView,
-} from '@mitram/core/protocol';
+import { SUBAGENT_TOOL, type DisplayMessage, type FileAttachment, type ImageAttachment } from '@mitram/core/protocol';
 import { firstOf, foldTurns, groupSteps, type Indexed, type TranscriptItem } from '@mitram/core/protocol/steps';
-import { emptyBoard } from '@mitram/core/agent/board';
 import type { SlashCommand } from '@mitram/core/protocol/slashCommands';
 import { Avatar, MessageHeader } from './components/Avatar';
 import { BoardPanel } from './components/BoardPanel';
@@ -39,70 +23,55 @@ import { ThinkingBlock } from './components/ThinkingBlock';
 import { OPEN_PROCESS_EVENT, ToolCard } from './components/ToolCard';
 import { Usage } from './components/UsageBar';
 import { WorkingStatus } from './components/WorkingStatus';
-import { useHostMessage, usePost } from './TransportContext';
-import { createBatcher } from './batcher';
-
-interface ErrorState {
-  message: string;
-  needsSetup: boolean;
-}
+import { usePost } from './TransportContext';
+import { useChatSession } from './useChatSession';
 
 const CONTINUE_TEXT = 'Continue where you left off.'; // same text the extension host uses
 const EXECUTE_PLAN_TEXT = 'The plan is approved. Please carry it out now, following the tasks on your board.';
 // Sent by the app on the user's behalf: they carry on a request rather than make one, so they are never pinned.
 const FOLLOW_UPS = new Set([CONTINUE_TEXT, EXECUTE_PLAN_TEXT]);
 
-interface Budget {
-  reason: PauseReason;
-  steps: number;
-}
-
-/** The MCP panel's data, as last sent by the host. */
-interface McpState {
-  servers: McpServerView[];
-  presets: McpPresetView[];
-  problems: string[];
-}
-
 const messageKey = ({ message, index }: Indexed) => (message.role === 'tool' ? message.id : String(index));
 
 const speaker = (m: DisplayMessage): 'user' | 'assistant' => (m.role === 'user' ? 'user' : 'assistant');
 
 export function App() {
-  const [messages, setMessages] = useState<DisplayMessage[]>([]);
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [busySince, setBusySince] = useState(0);
-  const [error, setError] = useState<ErrorState | null>(null);
-  const [activeFile, setActiveFile] = useState<string | null>(null);
-  const [hasSelection, setHasSelection] = useState(false);
-  const [hasWorkspace, setHasWorkspace] = useState(true);
-  const [changedFiles, setChangedFiles] = useState<string[]>([]);
-  const [chatChanges, setChatChanges] = useState<ChangedFileView[]>([]);
-  const [usage, setUsage] = useState<Usage | null>(null);
+  // Everything the host drives, and the rules for it, live in core/protocol/chatState.
+  const chat = useChatSession({ onLoad: () => void (stickToBottom.current = true) });
+  const {
+    messages,
+    sessions,
+    activeId,
+    busy,
+    busySince,
+    error,
+    activeFile,
+    hasSelection,
+    hasWorkspace,
+    changedFiles,
+    chatChanges,
+    usage,
+    planReady,
+    model,
+    board,
+    budget,
+    mcp,
+    statusNote,
+    collapseSteps,
+    agenticMode,
+    autoApproveAll,
+    tasks,
+    processes,
+    processLog,
+    steering,
+  } = chat.state;
+
+  // View state, which the host never sends and a reducer has no business holding: what this
+  // window has open and where it is scrolled.
   const [planMode, setPlanMode] = useState(false);
-  const [planReady, setPlanReady] = useState(false);
-  const [model, setModel] = useState('');
-  const [board, setBoard] = useState<Board>(emptyBoard());
-  const [budget, setBudget] = useState<Budget | null>(null);
-  const [mcp, setMcp] = useState<McpState | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
-  const [statusNote, setStatusNote] = useState('');
-  const [collapseSteps, setCollapseSteps] = useState(true);
-  const [agenticMode, setAgenticMode] = useState(false);
-  const [autoApproveAll, setAutoApproveAll] = useState(false);
-  /** Other chats working, or finished, out of sight. */
-  const [tasks, setTasks] = useState<TaskView[]>([]);
-  const [processes, setProcesses] = useState<ProcessView[]>([]);
   /** The background process shown in the terminals panel, or null while it is closed. */
   const [shownProcess, setShownProcess] = useState<string | null>(null);
-  const [processLog, setProcessLog] = useState({ id: '', text: '' });
-  /** Messages sent mid-run that the agent has not read yet. */
-  const [steering, setSteering] = useState(0);
-  const busyRef = useRef(false);
-  busyRef.current = busy;
-  const planTurn = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   // The user's requests on screen, by their index in `visible`, for the pinned request bar.
@@ -113,129 +82,6 @@ export function App() {
   const pinZone = useRef(84);
   const [pinned, setPinned] = useState<number | null>(null);
   const post = usePost();
-
-  // Transcript events are applied once per frame, in order, instead of once each: a fast stream
-  // or a burst of tool updates then costs one render, not dozens.
-  const [transcript] = useState(() =>
-    createBatcher<HostToWebview>((events) =>
-      setMessages((prev) => events.reduce((messages, event) => applyHostEvent(messages, event), prev)),
-    ),
-  );
-
-  // Declared before the 'ready' effect below so the subscription is in place first: effects run
-  // in the order they are written, and a reply to 'ready' must not arrive before we listen.
-  useHostMessage((msg) => {
-    switch (msg.type) {
-      case 'statusNote':
-        setStatusNote(msg.text);
-        break;
-      case 'steering':
-        setSteering(msg.count);
-        break;
-      case 'streamDelta':
-      case 'thinkingDelta':
-      case 'toolStart':
-      case 'toolUpdate':
-      case 'toolAllowRule':
-      case 'toolNote':
-      case 'notice':
-        // Real output has begun, so a passing status no longer applies.
-        if (msg.type !== 'notice') setStatusNote('');
-        transcript.add(msg);
-        break;
-      case 'streamEnd':
-        transcript.flush();
-        setStatusNote('');
-        setSteering(0);
-        setBusy(false);
-        if (planTurn.current) setPlanReady(true);
-        break;
-      case 'board':
-        setBoard(msg.board);
-        break;
-      case 'runInProgress':
-        // The view was reopened while the agent kept working: pick the run back up.
-        planTurn.current = msg.plan;
-        setBusySince(msg.since);
-        setBusy(true);
-        break;
-      case 'budgetReached':
-        setBudget({ reason: msg.reason, steps: msg.steps });
-        break;
-      case 'modelInfo':
-        setModel(msg.model);
-        break;
-      case 'displaySettings':
-        setCollapseSteps(msg.collapseToolCalls);
-        setAgenticMode(msg.agenticMode);
-        setAutoApproveAll(msg.autoApproveAll);
-        break;
-      case 'tasks':
-        setTasks(msg.tasks);
-        break;
-      case 'processes':
-        setProcesses(msg.list);
-        break;
-      case 'processOutput': {
-        const { id, text, reset } = msg;
-        setProcessLog((prev) =>
-          reset || prev.id !== id ? { id, text } : { id, text: (prev.text + text).slice(-MAX_LIVE_OUTPUT_CHARS) },
-        );
-        break;
-      }
-      case 'planReady':
-        setPlanReady(true);
-        break;
-      case 'error':
-        transcript.flush();
-        setStatusNote('');
-        setError({ message: msg.message, needsSetup: !!msg.needsSetup });
-        setSteering(0);
-        setBusy(false);
-        setPlanReady(false);
-        break;
-      case 'loadMessages':
-        // A different transcript: events still waiting belong to the old one.
-        transcript.discard();
-        setMessages(msg.messages);
-        setStatusNote('');
-        setUsage(null);
-        setPlanReady(false);
-        setBudget(null);
-        setSteering(0);
-        setBusy(false);
-        setError(null);
-        stickToBottom.current = true;
-        break;
-      case 'usage':
-        setUsage(msg);
-        break;
-      case 'checkpoint':
-        setChangedFiles(msg.files);
-        break;
-      case 'chatChanges':
-        setChatChanges(msg.files);
-        break;
-      case 'sessions':
-        setSessions(msg.list);
-        setActiveId(msg.activeId);
-        break;
-      case 'contextInfo':
-        setActiveFile(msg.file);
-        setHasSelection(msg.hasSelection);
-        setHasWorkspace(msg.hasWorkspace);
-        break;
-      case 'mcpStatus':
-        setMcp({ servers: msg.servers, presets: msg.presets, problems: msg.problems });
-        break;
-    }
-  });
-
-  useEffect(() => {
-    post({ type: 'ready' });
-    // Anything still queued describes a view that is going away.
-    return () => transcript.discard();
-  }, [post, transcript]);
 
   // A background command's card opens the terminals panel on its process.
   useEffect(() => {
@@ -311,33 +157,29 @@ export function App() {
     node.addEventListener('animationend', () => node.classList.remove('flash'), { once: true });
   }
 
-  const startWorking = useCallback(() => {
-    stickToBottom.current = true;
-    setBudget(null);
-    // A message sent mid-run joins that run, so its clock keeps going.
-    if (!busyRef.current) setBusySince(Date.now());
-    setBusy(true);
-  }, []);
-
   const send = useCallback(
     (text: string, includeActive: boolean, mentions: string[], plan: boolean, images: ImageAttachment[] = [], files: FileAttachment[] = []) => {
-      planTurn.current = plan;
-      setPlanReady(false);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'user',
-          text,
-          ...(images.length ? { images } : {}),
-          // The transcript only shows what was attached, as the host saves it.
-          ...(files.length ? { files: files.map((f) => ({ ...f, data: '' })) } : {}),
-        },
-      ]);
-      setError(null);
-      startWorking();
-      post({ type: 'sendMessage', text, includeActive, mentions, plan, images, files });
+      // Sending is an answer to what is on screen, so follow it down again.
+      stickToBottom.current = true;
+      const message: DisplayMessage = {
+        role: 'user',
+        text,
+        ...(images.length ? { images } : {}),
+        // The transcript only shows what was attached, as the host saves it.
+        ...(files.length ? { files: files.map((f) => ({ ...f, data: '' })) } : {}),
+      };
+      chat.send(message, plan, () => post({ type: 'sendMessage', text, includeActive, mentions, plan, images, files }));
     },
-    [startWorking],
+    [chat, post],
+  );
+
+  /** Picks a run back up: the message, if any, is shown as though the user had typed it. */
+  const resume = useCallback(
+    (message: DisplayMessage | undefined, send: () => void) => {
+      stickToBottom.current = true;
+      chat.resume(message, send);
+    },
+    [chat],
   );
 
   function executePlan() {
@@ -375,16 +217,13 @@ export function App() {
   }
 
   function continueRun() {
-    setMessages((prev) => [...prev, { role: 'user', text: CONTINUE_TEXT }]);
-    setError(null);
-    startWorking();
-    post({ type: 'continueRun' });
+    // Shown as a message of the user's own, because that is what it is: they asked for more.
+    resume({ role: 'user', text: CONTINUE_TEXT }, () => post({ type: 'continueRun' }));
   }
 
   function retry() {
-    setError(null);
-    startWorking();
-    post({ type: 'retry' });
+    // No message: a retry replaces the attempt that failed rather than adding to the transcript.
+    resume(undefined, () => post({ type: 'retry' }));
   }
 
   // The plan panel shows the board, so its tool calls are not shown as cards.
@@ -574,7 +413,7 @@ export function App() {
             <button className="primary" onClick={executePlan}>
               <Icon name="check" /> Execute plan
             </button>
-            <button onClick={() => setPlanReady(false)}>Keep planning</button>
+            <button onClick={chat.dismissPlan}>Keep planning</button>
           </span>
         </div>
       )}

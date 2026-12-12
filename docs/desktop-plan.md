@@ -1,7 +1,7 @@
 # One core, many hosts — desktop app plan
 
-> **Status: Phases 10A, 10B and 10C are built; 10D is under way (10.19 done).** Phase 10 in
-> `PLAN.md` tracks the steps. What exists today: `packages/core` (82 files, host-independent) and
+> **Status: Phases 10A, 10B and 10C are built; 10D is under way (10.19 and 10.20 done).** Phase 10 in
+> `PLAN.md` tracks the steps. What exists today: `packages/core` (84 files, host-independent) and
 > `packages/ui` (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a
 > `@mitram/core/*` alias; the eight ports in `packages/core/ports/`, their VS Code
 > implementations in `src/ports/vscodePorts.ts`, and in-memory fakes in `test/fakes/ports.ts`;
@@ -426,7 +426,21 @@ provider; the extension behaves identically.
 
   18 tests, seven rules mutation-checked. The script now covers twelve modules: **51/51 caught**, with all seven new mutations caught first time — the third clean first run, after 10.17 and 10.18.
 
-- [ ] **10.20** Extract the host-event state machine from `App.tsx:115-245` into a `useChatSession(transport)` hook, and the composer's pure input logic (mentions, slash dispatch, attachment limits) into testable modules. This is what a future mobile client reuses; it is also just better code.
+- [x] **10.20** The host-event state machine and the composer's input logic are out of the components. `App.tsx` is down from 598 lines to **437**, and `Composer.tsx` from 523 to 507: 23 `useState` calls and the 105-line `switch` became a single `useChatSession()` call.
+  - `core/protocol/chatState.ts` — `ChatState` and `applyChatAction(state, action)`: the host-event switch, plus the four things the user does (`sent`, `resumed`, `dismissPlan`, and a batch of `events`). Plain data in, plain data out.
+  - `core/protocol/composerInput.ts` — `mentionQuery`, `insertMention`, `acceptFiles`, `imageRoom`, `imageFits`, `nextIndex`, `planSend` and friends: mentions, attachment limits, menu-cursor arithmetic and send gating.
+  - `ui/src/useChatSession.ts` — what is genuinely React: hold the state, subscribe for as long as the view is mounted, and batch bursts into one render.
+
+  **The reducer went in `core`, not beside the hook, and that is the whole point of the step.** A React hook is precisely what a non-React client cannot reuse; `applyChatAction` is a function over plain data that a mobile or desktop client can call directly. The split line is "does the host send it?" — so plan mode, which panels are open, scroll position and the DOM refs behind the pinned-request bar all stayed in `App.tsx`, where a reducer has no business holding them.
+
+  **Two refs turned out to be state.** `planTurn` and `busyRef` were `useRef`s, which is a way of saying "re-rendering must not depend on this" — untrue of both. `planTurn` decides whether a finished run offers its plan, and `busyRef` decides whether a message sent mid-run restarts the elapsed clock. As reducer fields, both rules became testable, and the second is now pinned: a message sent mid-run **keeps** the original `busySince`, because restarting it would report a turn minutes old as having just begun.
+
+  The status-note rule moved with them and got simpler. It was `if (msg.type !== 'notice') setStatusNote('')` at the call site; it is now one line inside the batch reducer, so a frame containing a notice _and_ real output still clears the note — which the per-event version also did, but only by accident of running twice.
+
+  **A mutation survived, and this time it was mine.** The test for "loading another chat leaves nothing of the old one" built its starting state with an `error` event — but `error` already sets `busy: false`, so the `busy` assertion held whether or not `loadMessages` cleared it. The test could not have failed. It now restarts the run after the error and asserts `busy: true` before loading, so the clearing is actually observed. This is the **fourth** appearance of the failure mode recorded above — _a test passes because a secondary rule happens to agree with the primary one_ — after the `rankFileMatches` pair in 10.16, which was itself the third. Every one of them was found by the mutation check and none by review, which is the argument for running it on every extraction rather than on the ones that feel risky.
+
+  72 tests (36 for each module), 20 rules mutation-checked. The script now covers fourteen modules: **71/71 caught**. The suite is at **1,272 tests in 66 files**, up from 1,200 in 64 before 10.19.
+
 - [ ] **10.21** Introduce `ui/src/theme/standalone.css`: `:root` definitions for the 69 `--vscode-*` variables in light and dark, plus the `body.vscode-high-contrast` classes `styles.css:500` keys off. The webview build keeps using VS Code's own variables. (Rename to `--app-*` with a passthrough shim only if it stays cheap — it is cosmetic.)
 - [ ] **10.22** Capability flags in the protocol: the UI must hide "Insert at cursor", "Open in editor" and "Open in terminal" when the host does not offer them, rather than sending a message nobody handles. One `capabilities` message at `ready`.
 

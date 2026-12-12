@@ -1,15 +1,19 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { FileAttachment, HostToWebview, ImageAttachment, MAX_UPLOAD_BYTES } from '@mitram/core/protocol';
 import {
-  FileAttachment,
-  HostToWebview,
-  ImageAttachment,
-  MAX_FILES,
-  MAX_IMAGES,
-  MAX_MESSAGE_ATTACHMENT_CHARS,
-  MAX_UPLOAD_BYTES,
-  attachmentChars,
-} from '@mitram/core/protocol';
-import { SlashCommand, parseSlash, suggestSlash } from '@mitram/core/protocol/slashCommands';
+  TOO_LARGE,
+  acceptFiles,
+  firstProblem,
+  imageFits,
+  imageRoom,
+  insertMention,
+  mentionQuery,
+  nextIndex,
+  planSend,
+  startMentionText,
+  withImages,
+} from '@mitram/core/protocol/composerInput';
+import { SlashCommand, suggestSlash } from '@mitram/core/protocol/slashCommands';
 import { ImageSource, fileUris, rawToSource, toAttachment, toBase64, transferFiles } from '../images';
 import { useHostMessage, usePost } from '../TransportContext';
 import { FileChip, ImageChip } from './Attachments';
@@ -42,7 +46,6 @@ interface MenuItem {
   hint?: string;
 }
 
-const MENTION_RE = /(^|\s)@([^\s@]*)$/;
 const MAX_HEIGHT = 200;
 const HINT_MS = 6000;
 
@@ -50,8 +53,6 @@ const ATTACH_ITEMS: MenuItem[] = [
   { key: 'files', label: 'Attach files…', hint: 'images, PDF, Word, Excel, text…' },
   { key: 'mention', label: 'Add a workspace file', hint: '@' },
 ];
-const TOO_LARGE = 'Images and PDFs are limited to about 18 MB per message.';
-const fits = (images: ImageAttachment[], files: FileAttachment[]) => attachmentChars(images, files) <= MAX_MESSAGE_ATTACHMENT_CHARS;
 
 export function Composer({ busy, agentState, activeFile, hasSelection, planMode, agenticMode, autoApproveAll, model, usage, onTogglePlan, onSlash, onSend }: Props) {
   const [text, setText] = useState('');
@@ -121,10 +122,10 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
   const optionId = (i: number) => `${listId}-opt-${i}`;
 
   function updateMention(value: string, caret: number) {
-    const match = MENTION_RE.exec(value.slice(0, caret));
-    if (match) {
-      queryRef.current = match[2];
-      post({ type: 'searchFiles', query: match[2] });
+    const query = mentionQuery(value, caret);
+    if (query !== null) {
+      queryRef.current = query;
+      post({ type: 'searchFiles', query });
     } else {
       queryRef.current = null;
       setResults([]);
@@ -134,8 +135,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
   function pickFile(file: string) {
     const el = textareaRef.current;
     const caret = el?.selectionStart ?? text.length;
-    const before = text.slice(0, caret).replace(MENTION_RE, (_m, lead: string) => `${lead}@${file} `);
-    setText(before + text.slice(caret));
+    setText(insertMention(text, caret, file));
     setMentions((prev) => (prev.includes(file) ? prev : [...prev, file]));
     queryRef.current = null;
     setResults([]);
@@ -166,16 +166,8 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
 
   /** Adds files the host has read, up to the limits, and says why any were left out. */
   function addFiles(incoming: FileAttachment[]) {
-    const next = [...filesRef.current];
-    let problem: string | null = null;
-    for (const file of incoming) {
-      if (next.length >= MAX_FILES) {
-        problem = `Up to ${MAX_FILES} files per message.`;
-        break;
-      }
-      if (fits(imagesRef.current, [...next, file])) next.push(file);
-      else problem = TOO_LARGE;
-    }
+    // The refs, not the state: overlapping pastes and host replies have to count each other.
+    const { files: next, problem } = acceptFiles(filesRef.current, incoming, imagesRef.current);
     if (next.length !== filesRef.current.length) setFiles(next);
     if (problem) setHint(problem);
   }
@@ -189,21 +181,22 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
   /** Resizes and adds images, up to the limit, and says why any were left out. */
   async function addImages(sources: ImageSource[]) {
     if (sources.length === 0) return;
-    const room = Math.max(0, MAX_IMAGES - imagesRef.current.length);
-    const problems: string[] = [];
-    if (sources.length > room) problems.push(`Up to ${MAX_IMAGES} images per message.`);
+    // The refs again: a resize awaits, so another batch may have landed meanwhile.
+    const { room, problem } = imageRoom(imagesRef.current, sources.length);
+    const problems: string[] = problem ? [problem] : [];
     const added: ImageAttachment[] = [];
     for (const source of sources.slice(0, room)) {
       try {
         const image = await toAttachment(source);
-        if (fits([...imagesRef.current, ...added, image], filesRef.current)) added.push(image);
+        if (imageFits(image, imagesRef.current, added, filesRef.current)) added.push(image);
         else problems.push(TOO_LARGE);
       } catch (error) {
         problems.push((error as Error).message);
       }
     }
-    if (added.length) setImages([...imagesRef.current, ...added].slice(0, MAX_IMAGES));
-    if (problems.length) setHint(problems[0]);
+    if (added.length) setImages(withImages(imagesRef.current, added));
+    const hintText = firstProblem(problems);
+    if (hintText) setHint(hintText);
   }
 
   function removeImage(id: string) {
@@ -256,7 +249,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
     if (!attachOpen) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + ATTACH_ITEMS.length) % ATTACH_ITEMS.length);
+      setIndex((i) => nextIndex(i, e.key === 'ArrowDown' ? 1 : -1, ATTACH_ITEMS.length));
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       chooseAttach(ATTACH_ITEMS[index].key);
@@ -268,27 +261,18 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
 
   /** The "@" button: insert an @ so the file picker opens. */
   function startMention() {
-    const next = text && !/\s$/.test(text) ? `${text} @` : `${text}@`;
-    setText(next);
+    setText(startMentionText(text));
     queryRef.current = '';
     post({ type: 'searchFiles', query: '' });
     textareaRef.current?.focus();
   }
 
   function send() {
-    const trimmed = text.trim();
-    const attached = images.length + files.length;
     // Sent while the agent works, a message goes to it and is read after its current step.
-    if (!trimmed && attached === 0) return;
-    const command = attached === 0 ? parseSlash(trimmed) : null;
-    if (command) return runSlash(command);
-    onSend(
-      trimmed,
-      includeActive,
-      mentions.filter((m) => trimmed.includes(`@${m}`)),
-      images,
-      files,
-    );
+    const plan = planSend(text, mentions, images.length + files.length);
+    if (plan.kind === 'none') return;
+    if (plan.kind === 'command') return runSlash(plan.command);
+    onSend(plan.text, includeActive, plan.mentions, images, files);
     setText('');
     setMentions([]);
     setResults([]);
@@ -302,7 +286,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         const step = e.key === 'ArrowDown' ? 1 : -1;
-        setIndex((i) => (i + step + items.length) % items.length);
+        setIndex((i) => nextIndex(i, step, items.length));
         return;
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
