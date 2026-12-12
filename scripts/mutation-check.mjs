@@ -522,6 +522,87 @@ const desktopSafetyMutations = [
   },
 ];
 
+/*
+ * Disk-backed storage. Reachable for the same reason `safety.ts` is: it imports no `electron`,
+ * and it takes the user-data directory as an argument rather than asking for it.
+ *
+ * Three of these survived when they were first written, and all three were the test's fault
+ * rather than the code's — which is the entire reason they are recorded here. The escape test
+ * fed `join(dir, '..')` to `projectKey` and asserted the result held no separator, but `join`
+ * collapses `..` before the function is ever called; the concurrency test ran three `set` calls
+ * that all complete synchronously before any write begins, so the last snapshot was whole with
+ * or without the queue; and the Windows rule was simply dead code on the machine running the
+ * suite. Two tests were rewritten and the platform became a parameter.
+ */
+const desktopStorageMutations = [
+  {
+    what: 'the hash is dropped, so two projects named "api" share one folder',
+    edits: [
+      {
+        find: `  return readable ? \`\${readable}-\${hash}\` : hash;`,
+        replace: `  return readable ? readable : hash;`,
+      },
+    ],
+    expect: 'gives two projects with the same basename different folders',
+  },
+  {
+    what: 'symlinks are not resolved, so one checkout opened two ways splits its history',
+    edits: [{ find: `    real = realpathSync(absolute);`, replace: `    real = absolute;` }],
+    expect: 'treats a symlinked checkout as the same project',
+  },
+  {
+    what: 'the Windows case rule is dropped, so one project becomes two',
+    edits: [{ find: `  return platform === 'win32' ? real.toLowerCase() : real;`, replace: `  return real;` }],
+    expect: 'treats two spellings of one Windows path as the same project',
+  },
+  {
+    what: 'the folder name is left unsanitised, so it can be illegal on Windows or hidden',
+    edits: [
+      {
+        find: `  const readable = (canonical.split(/[\\\\/]/).pop() ?? '').replace(UNSAFE, '-').replace(/^[-.]+|[-.]+$/g, '');`,
+        replace: `  const readable = canonical.split(/[\\\\/]/).pop() ?? '';`,
+      },
+    ],
+    expect: 'produces a name that is legal on every platform',
+  },
+  {
+    what: 'get hands out the live object, so a caller can mutate the store without a set',
+    edits: [
+      {
+        find: `      return value === undefined ? undefined : (structuredClone(value) as T);`,
+        replace: `      return value as T | undefined;`,
+      },
+    ],
+    expect: 'does not let a caller mutate the store by accident',
+  },
+  {
+    what: 'writes are not queued, so two renames of one file can interleave',
+    edits: [
+      {
+        find: `      queue = queue.then(() => write(file, Object.fromEntries(values), ++counter));
+      return queue;`,
+        replace: `      return write(file, Object.fromEntries(values), ++counter);`,
+      },
+    ],
+    expect: 'never has two writes of the same file in flight at once',
+  },
+  {
+    what: 'a corrupt file is destroyed rather than renamed aside, losing granted approvals',
+    edits: [{ find: `      renameSync(file, \`\${file}.corrupt-\${Date.now()}\`);`, replace: `      void 0;` }],
+    expect: 'keeps a corrupt file instead of overwriting it',
+  },
+  {
+    what: 'the file is written in place, leaving a window where a reader finds it truncated',
+    edits: [
+      {
+        find: `  await rename(tmp, file);`,
+        replace: `  await writeFile(file, JSON.stringify(data, null, 2), 'utf8');`,
+      },
+    ],
+    expect: 'leaves no temporary files behind',
+  },
+];
+
 const chatStateMutations = [
   {
     what: 'capabilities are merged, so one granted can never be withdrawn',
@@ -766,6 +847,14 @@ const suites = [
     tests: 'test/desktopHost.test.ts',
     typecheck: 'packages/desktop/tsconfig.json',
     mutations: desktopSafetyMutations,
+  },
+  {
+    // Disk-backed storage, reachable for the same reason: no `electron` import, and the
+    // user-data directory is passed in rather than asked for.
+    target: 'packages/desktop/src/ports/storage.ts',
+    tests: 'test/desktopStorage.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopStorageMutations,
   },
 ];
 

@@ -130,6 +130,39 @@ obvious way back. Those three survive only while `app.isPackaged` is false.
 runner can load the module — the same trick as `safety.ts`, and the same reason: the decisions
 worth testing are kept where a test can reach them.
 
+## Where a project's things are kept
+
+`ports/storage.ts` implements `PathsPort` and `KeyValuePort` against the disk. It takes the
+user-data directory as an argument rather than asking `electron` for it, which is what makes it
+loadable by the test runner — the same shape as `safety.ts` and `menu.ts`, and it matters more
+here, because these functions decide _which folder a project's history lands in_ and getting one
+wrong mixes two projects together in silence.
+
+A project's folder is `<basename>-<16 hex>`. The hash is taken over the canonical path and is
+what guarantees uniqueness, so `~/work/api` and `~/side/api` cannot collide; the basename is
+there only so a human can tell the folders apart. Canonical means `realpath` is applied, so one
+working tree opened through a symlink is one project, and on Windows the path is case-folded,
+because `C:\Work\Api` and `c:\work\api` are the same directory. macOS is left alone: `realpath`
+there already returns the directory's real casing, and folding would be wrong on the
+case-sensitive volumes it also supports.
+
+Sanitising the basename is **not** what stops an escape from the storage root — nothing can
+escape it, since the basename comes from splitting on separators and `resolve` has already
+collapsed any `..`. It keeps the name _legal_: `v2:final` is a fine directory name on Linux and
+cannot be created on Windows, and a leading dot would hide the folder.
+
+`KeyValuePort.get` is synchronous in the interface, so the file is read once at construction and
+held in memory; there is no other way to answer it. Writes go through a temporary file and a
+rename, because `writeFile` truncates first and leaves a window where a reader finds nothing,
+and they are queued, because two renames of one file can interleave and the loser's snapshot
+wins. A corrupt file is renamed aside rather than overwritten: these hold approvals a user
+granted by hand, and destroying them to recover would be the worse failure.
+
+Nothing in `main.ts` uses these yet. They exist because the project picker needs them — a
+recents list has nowhere to live without `KeyValuePort`, and "storage keyed by the folder's real
+path" _is_ `PathsPort` — which is why the plan's order of 10.24 before 10.25 could not be
+followed as written.
+
 ## Two ways to check a running window, one of which lies
 
 `scripts/inspect-window.mjs` attaches over CDP and reports what the page renders. It reads the

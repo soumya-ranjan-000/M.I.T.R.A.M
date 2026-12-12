@@ -398,7 +398,17 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   `menu.ts` imports `electron` type-only, so it erases and the runner can load it — the same trick as `safety.ts`. 8 tests, four hand-written breakages all caught, including the Edit roles vanishing and DevTools escaping the `isPackaged` guard. Suite at **1,320 in 69 files**; **78/78** mutations.
 
-- [ ] **10.24** Project picker: open a folder, recents, one window per project; storage keyed by the folder's real path so two projects never share history.
+- [x] **10.24a** Disk-backed `PathsPort` and `KeyValuePort`, pulled forward out of 10.25 because 10.24 cannot be built without them.
+
+  **The plan's order was wrong, and sizing the next step is what found it.** 10.24 is "a recents list, and storage keyed by the folder's real path" — but a recents list has nowhere to live without `KeyValuePort`, and _storage keyed by the folder's real path_ **is** `PathsPort`. Neither existed: `packages/desktop/src/ports/` held `editor.ts` and `system.ts` and nothing else.
+
+  **A project's folder is `<basename>-<16 hex>`.** The hash is taken over the canonical path and is what guarantees uniqueness, so `~/work/api` and `~/side/api` cannot collide; the basename exists only so a human can tell the folders apart. Canonical means `realpath`, so one working tree opened through a symlink stays one project, and case-folding on Windows, where `C:\Work\Api` and `c:\work\api` are one directory. macOS is deliberately left alone: `realpath` there already returns the real casing, and folding would be wrong on the case-sensitive volumes it also supports.
+
+  **`get` is synchronous in the interface**, so the file is read once at construction and held in memory — there is no other way to answer it. Writes go through a temporary file and a rename, since `writeFile` truncates first and leaves a window where a reader finds nothing, and they are queued, since two renames of one file can interleave and the loser's snapshot wins. A corrupt file is renamed aside rather than overwritten: these hold approvals a user granted by hand.
+
+  **Three of the eight mutations survived, and all three were the tests' fault rather than the code's.** The escape test fed `join(dir, '..')` to `projectKey`, but `join` collapses `..` before the function is ever called, so it asserted that a normal folder name looks normal; sanitising turned out to guard something narrower and real — a name like `v2:final` is legal on Linux and impossible on Windows. The concurrency test ran `Promise.all([set, set, set])`, and every `set` completes synchronously before any write begins, so the last snapshot was whole with or without the queue; catching it needed an injected writer that a test can hold open. And the Windows case rule was dead code on the machine running the suite, so the platform became a parameter. 23 tests, **86/86** mutations. Suite at **1,343 in 70 files**.
+
+- [ ] **10.24** Project picker: open a folder, recents, one window per project; storage keyed by the folder's real path so two projects never share history. `PathsPort` and `KeyValuePort` are built — this is the window and the picking.
 - [ ] **10.25** Node implementations of all eight ports; `NodeFilePort` reused as-is.
 - [ ] **10.26** IPC bridge for `HostToWebview`/`WebviewToHost`, validated with the existing `isWebviewToHost`.
 - [ ] **10.27** Replacements for editor-only features: an in-app diff panel, xterm.js over the same `ProcessManager` events, `shell.openPath` for "open file", no `insertAtCursor`.
