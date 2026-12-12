@@ -18,7 +18,6 @@ import { ImageSource, fileUris, rawToSource, toAttachment, toBase64, transferFil
 import { useHostMessage, usePost } from '../TransportContext';
 import { FileChip, ImageChip } from './Attachments';
 import { Icon } from './Icon';
-import { Usage, UsageBar } from './UsageBar';
 
 /** What the agent is up to: drives the glow around the input box. */
 export type AgentState = 'idle' | 'working' | 'waiting';
@@ -34,7 +33,6 @@ interface Props {
   /** No tool call asks for approval. */
   autoApproveAll: boolean;
   model: string;
-  usage: Usage | null;
   onTogglePlan: () => void;
   onSlash: (command: SlashCommand) => void;
   onSend: (text: string, includeActive: boolean, mentions: string[], images: ImageAttachment[], files: FileAttachment[]) => void;
@@ -54,7 +52,7 @@ const ATTACH_ITEMS: MenuItem[] = [
   { key: 'mention', label: 'Add a workspace file', hint: '@' },
 ];
 
-export function Composer({ busy, agentState, activeFile, hasSelection, planMode, agenticMode, autoApproveAll, model, usage, onTogglePlan, onSlash, onSend }: Props) {
+export function Composer({ busy, agentState, activeFile, hasSelection, planMode, agenticMode, autoApproveAll, model, onTogglePlan, onSlash, onSend }: Props) {
   const [text, setText] = useState('');
   const [includeActive, setIncludeActive] = useState(true);
   const [mentions, setMentions] = useState<string[]>([]);
@@ -496,8 +494,6 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
           <span className="hint listening-hint" role="status">
             Listening in your browser… speak, then return here
           </span>
-        ) : usage ? (
-          <UsageBar usage={usage} />
         ) : (
           <span className="hint">Enter to send · Shift+Enter for a new line</span>
         )}

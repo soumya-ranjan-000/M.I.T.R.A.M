@@ -26,6 +26,8 @@ const UI = join(__dirname, '..', 'packages', 'ui', 'src');
  */
 const styles = readFileSync(join(UI, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const app = readFileSync(join(UI, 'App.tsx'), 'utf8');
+const composer = readFileSync(join(UI, 'components', 'Composer.tsx'), 'utf8');
+const statusBar = readFileSync(join(UI, 'components', 'StatusBar.tsx'), 'utf8');
 
 /** The body of the wide-layout query, which is where every new rule belongs. */
 function wideBlock(): string {
@@ -154,5 +156,34 @@ describe('what the rail actually holds', () => {
     // the header instead, it would start at the top of the window and overlap it.
     expect(app.indexOf('<div className="app-body">')).toBeLessThan(app.indexOf('<div className="app-rail">'));
     expect(app.indexOf('<Header')).toBeLessThan(app.indexOf('<div className="app-body">'));
+  });
+});
+
+describe('the status bar', () => {
+  it('gives the keyboard hint back to the composer', () => {
+    // Usage and the hint shared one slot, and usage won it permanently: the hint was the
+    // fallback shown only while `usage` was null, so the first reply of every session took
+    // "Enter to send" away and never gave it back. Both can be true at once now.
+    expect(composer).toContain('Enter to send');
+    expect(composer, 'usage should no longer live in the composer').not.toMatch(/\busage\b/);
+  });
+
+  it('spans the window rather than sitting in a column', () => {
+    // A sibling of `.app-body`, not a child of it. Inside the body it would be trapped in the
+    // left column at wide widths and stop short of the rail.
+    const bodyEnd = app.indexOf('</div>', app.lastIndexOf('<Composer'));
+    expect(app.indexOf('<StatusBar'), 'the status bar belongs after the body').toBeGreaterThan(bodyEnd);
+  });
+
+  it('shows nothing at all when it has nothing to report', () => {
+    // A fresh session has no usage and no processes. An empty 24px strip pinned to the bottom of
+    // every new window is worse than a bar that appears when it has something to say.
+    expect(statusBar).toMatch(/if\s*\(!usage\s*&&\s*running\s*===\s*0\)\s*return null/);
+  });
+
+  it('counts only the processes that are still running', () => {
+    // `processes` holds exited ones too, so a plain `.length` would report "3 running" at a
+    // moment when nothing is running at all.
+    expect(app).toMatch(/processes\.filter\(\(p\) => p\.status === 'running'\)\.length/);
   });
 });

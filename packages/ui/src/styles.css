@@ -41,6 +41,38 @@ body {
 .app-rail {
   display: contents;
 }
+/*
+ * The status bar: a sibling of the body, so it spans the window under both columns rather than
+ * sitting inside one of them. It renders nothing at all when it has nothing to report, so a
+ * fresh session is not given a permanently blank strip.
+ */
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 3px 10px;
+  font-size: 0.8em;
+  color: var(--vscode-descriptionForeground);
+  background: var(--vscode-sideBar-background);
+  border-top: 1px solid var(--vscode-panel-border);
+}
+.status-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.status-spacer {
+  flex: 1;
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--vscode-testing-iconPassed);
+}
 .sr-only {
   position: absolute;
   width: 1px;

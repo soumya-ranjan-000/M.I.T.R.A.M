@@ -15,6 +15,7 @@ import { McpPanel } from './components/McpPanel';
 import { PinnedRequest } from './components/PinnedRequest';
 import { ProcessPanel } from './components/ProcessPanel';
 import { RetrievedCard } from './components/RetrievedCard';
+import { StatusBar } from './components/StatusBar';
 import { StepGroup } from './components/StepGroup';
 import { WorkGroup } from './components/WorkGroup';
 import { TaskList } from './components/TaskList';
@@ -433,12 +434,13 @@ export function App() {
             agenticMode={agenticMode}
             autoApproveAll={autoApproveAll}
             model={model}
-            usage={usage}
             onTogglePlan={() => setPlanMode((v) => !v)}
             onSlash={runSlash}
             onSend={(text, includeActive, mentions, images, files) => send(text, includeActive, mentions, planMode, images, files)}
           />
         </div>
+
+        <StatusBar usage={usage} running={processes.filter((p) => p.status === 'running').length} />
       </div>
     </CapabilitiesProvider>
   );
