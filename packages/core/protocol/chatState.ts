@@ -12,6 +12,7 @@
 
 import type {
   Board,
+  Capabilities,
   ChangedFileView,
   DisplayMessage,
   HostToWebview,
@@ -97,6 +98,14 @@ export interface ChatState {
    * decides whether the run ending offers a plan to execute.
    */
   planTurn: boolean;
+  /**
+   * What the host can do, so the UI offers nothing that would not work.
+   *
+   * Starts empty, which means "nothing editor-specific", and the host opts in at `ready`. The
+   * opposite default would give every new host a set of dead buttons until it said otherwise,
+   * which is the failure this is here to prevent.
+   */
+  capabilities: Capabilities;
 }
 
 export function initialChatState(): ChatState {
@@ -128,6 +137,7 @@ export function initialChatState(): ChatState {
     processLog: { id: '', text: '' },
     steering: 0,
     planTurn: false,
+    capabilities: {},
   };
 }
 
@@ -228,6 +238,9 @@ export function applyHostMessage(state: ChatState, event: HostToWebview): ChatSt
 
     case 'steering':
       return { ...state, steering: event.count };
+
+    case 'capabilities':
+      return { ...state, capabilities: event.capabilities };
 
     case 'streamEnd':
       return {

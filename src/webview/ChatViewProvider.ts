@@ -582,6 +582,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async init(): Promise<void> {
+    // Before anything else, and before the first `await`: the UI hides editor-only buttons until
+    // it hears this, so sending it after `showSession()` would show a transcript with the buttons
+    // missing and then pop them in. Everything below is an editor, so all three are offered.
+    this.post({ type: 'capabilities', capabilities: { insertAtCursor: true, openFile: true, openInTerminal: true } });
     await this.sessions.load();
     // Build the code index while the user types, so the first message doesn't wait for it.
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;

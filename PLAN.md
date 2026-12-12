@@ -339,7 +339,16 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   Checked in a real browser rather than assumed: `light-dark()` is supported, all four modes resolve, and under a **dark** OS `body.vscode-light` still forces the light palette — the class beats the system preference, which is what a host toggling themes needs. 6 tests; suite at **1,278 in 67 files**.
 
-- [ ] **10.22** Capability flags at `ready`: hide "Insert at cursor", "Open in editor" and "Open in terminal" where the host does not offer them.
+- [x] **10.22** One `capabilities` message at `ready`, and the UI hides what the host cannot do: "Insert at cursor", "Open in editor" and "Open in terminal".
+  - `Capabilities` in the protocol, `ChatState.capabilities`, and `ui/src/CapabilitiesContext.tsx`. Context rather than props because `Markdown` renders a code block several layers down, and threading a flag through every component between would touch ones with no interest in it.
+
+  **Absent means "no".** A host that forgets to send this gets a UI with nothing editor-specific in it, which is merely reduced; the opposite default hands every new host a set of dead buttons, which is the exact failure this message exists to prevent. `ChatViewProvider.init()` posts it **before its first `await`**, so it always precedes `showSession()` — otherwise the transcript would render with the buttons missing and then pop them in.
+
+  **Three flags, not four.** There is no flag for showing a diff, because both hosts can: `EditorPort.showDiff` is implemented for each. Inventing one would repeat the `PromptsPort`/`showDiff` mistake — a shape designed with no consumer, which came out wrong both times.
+
+  Two details worth the thought: capabilities **replace** rather than merge, so a host can withdraw one; and they **survive `loadMessages`**, because they belong to the host rather than the conversation — dropping them on a chat switch would make the editor buttons vanish mid-session. Both are pinned by tests and by mutations. The one real layout consequence is in `ChangedFilesPanel`, where the alignment `Spacer` goes too: if nothing can open files, the column is absent from every row and there is nothing to stay aligned with.
+
+  5 tests (41 in the file), 3 new mutations: **74/74 caught**. Suite at **1,283 in 67 files**. This completes Phase 10D.
 
 **Phase 10E: the Electron app**
 

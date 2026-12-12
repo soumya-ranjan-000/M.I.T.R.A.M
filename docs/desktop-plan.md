@@ -1,6 +1,6 @@
 # One core, many hosts — desktop app plan
 
-> **Status: Phases 10A, 10B and 10C are built; 10D is nearly done (10.19, 10.20 and 10.21 done, 10.22 left).** Phase 10 in
+> **Status: Phases 10A through 10D are built; 10E (the Electron app itself) is next.** Phase 10 in
 > `PLAN.md` tracks the steps. What exists today: `packages/core` (84 files, host-independent) and
 > `packages/ui` (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a
 > `@mitram/core/*` alias; the eight ports in `packages/core/ports/`, their VS Code
@@ -9,7 +9,7 @@
 > the view builders; `core/safety/approvalLedger.ts`, `core/mcp/addServerFlow.ts` and
 > `core/diff/diffView.ts`; and the UI reaching its host through `createTransport()` rather than a
 > hard-wired `acquireVsCodeApi`. `src/` is down from 12 files importing `vscode` to 5, and
-> `ChatViewProvider.ts` from 2,238 lines to 1,802. Four deviations from the design below, all
+> `ChatViewProvider.ts` from 2,238 lines to 1,806. Four deviations from the design below, all
 > deliberate:
 >
 > - **The extension stays at the repo root for now.** `packages/vscode/` is deferred: moving the
@@ -455,9 +455,19 @@ provider; the extension behaves identically.
 
   Not done: renaming to `--app-*` with a passthrough shim. It was marked optional and cosmetic, and it would touch all 292 references for no behavioural gain — the names are only strings, and `--vscode-*` is accurate about where the palette came from.
 
-- [ ] **10.22** Capability flags in the protocol: the UI must hide "Insert at cursor", "Open in editor" and "Open in terminal" when the host does not offer them, rather than sending a message nobody handles. One `capabilities` message at `ready`.
+- [x] **10.22** One `capabilities` message at `ready`, and the UI hides what the host cannot do: "Insert at cursor" (`Markdown.tsx`), "Open in editor" (`ChangedFilesPanel.tsx` and `RetrievedCard.tsx`) and "Open in terminal" (`ProcessPanel.tsx`). Pressing a button that sends a message nobody handles looks to the user like the app is broken, which is worse than the feature simply not being there.
+  - `Capabilities` in `core/protocol/index.ts`, `ChatState.capabilities` in the reducer, and `ui/src/CapabilitiesContext.tsx` for the components.
+  - Context rather than props: `Markdown` renders a code block inside a message inside the transcript, so a prop would have to be threaded through several components that have no interest in it. Unlike `usePost`, a missing provider does **not** throw — `{}` is the honest answer to "what can the host do" when no host has said, whereas a missing transport means every button is dead and deserves a loud failure.
 
-**Done when:** the same UI bundle runs in the webview as today, and renders correctly in a plain browser with the shim stylesheet, with editor-only affordances hidden.
+  **Absent means "no", and that direction is the whole design.** A host that forgets to send this gets a UI with nothing editor-specific in it — reduced, but coherent. The opposite default hands every new host a set of dead buttons until it remembers to say otherwise, which is precisely the failure this message exists to prevent. `ChatViewProvider.init()` posts it **before its first `await`**, so it always arrives ahead of `showSession()`; sent any later, the transcript would render with the buttons missing and then pop them in.
+
+  **Three flags, not four.** There is deliberately no flag for showing a diff, because both hosts can show one: `EditorPort.showDiff` was implemented in 10.18. Adding a fourth "for symmetry" would repeat the mistake of `PromptsPort` and `showDiff` themselves — a shape designed with no consumer, which came out wrong both times. Each of the three maps to a real gap: `insertAtCursor` and `openFile` are `EditorPort` methods still unimplemented outside VS Code, and `openInTerminal` needs a terminal the user can type into.
+
+  Two rules were worth pinning. Capabilities **replace** rather than merge, so a host can withdraw one it previously offered; and they **survive `loadMessages`**, because they describe the host rather than the conversation — dropping them on a chat switch would make the editor buttons vanish halfway through a session. The only real layout consequence is in `ChangedFilesPanel`, where the alignment `Spacer` is now inside the gate: a deleted file normally reserves the column so rows line up, but if the host cannot open files at all then no row has that column and there is nothing to stay aligned with. `RetrievedCard` keeps showing the file list either way, as a `.retrieved-static` row — it is the opening that goes, not the information.
+
+  5 tests (41 in `chatState.test.ts`), 3 new mutations across fourteen modules: **74/74 caught**, all three first time. Suite at **1,283 in 67 files**.
+
+**Done:** the same UI bundle runs in the webview exactly as before, renders correctly in a plain browser on the standalone stylesheet, and hides editor-only affordances where the host does not offer them. Phase 10D is complete.
 
 ### Phase 10E: the Electron app
 

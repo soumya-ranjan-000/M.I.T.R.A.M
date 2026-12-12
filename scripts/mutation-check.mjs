@@ -490,6 +490,45 @@ const transportMutations = [
 
 const chatStateMutations = [
   {
+    what: 'capabilities are merged, so one granted can never be withdrawn',
+    edits: [
+      {
+        find: `    case 'capabilities':
+      return { ...state, capabilities: event.capabilities };`,
+        replace: `    case 'capabilities':
+      return { ...state, capabilities: { ...state.capabilities, ...event.capabilities } };`,
+      },
+    ],
+    expect: 'replaces the set rather than merging into it',
+  },
+  {
+    what: 'loading another chat forgets what the host can do',
+    edits: [
+      {
+        find: `        steering: 0,
+        busy: false,
+        error: null,
+      };`,
+        replace: `        steering: 0,
+        busy: false,
+        error: null,
+        capabilities: {},
+      };`,
+      },
+    ],
+    expect: 'keeps them when a different chat is loaded',
+  },
+  {
+    what: 'the UI offers every editor button before a host has said anything',
+    edits: [
+      {
+        find: `    capabilities: {},`,
+        replace: `    capabilities: { insertAtCursor: true, openFile: true, openInTerminal: true },`,
+      },
+    ],
+    expect: 'offers nothing editor-specific until the host says otherwise',
+  },
+  {
     what: 'the run clock restarts for a message sent mid-run',
     edits: [
       {

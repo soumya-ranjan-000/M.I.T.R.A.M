@@ -4,10 +4,14 @@ import remarkGfm from 'remark-gfm';
 import { highlight } from '../highlight';
 import { splitMarkdown } from '../markdownChunks';
 import { usePost } from '../TransportContext';
+import { useCapabilities } from '../CapabilitiesContext';
 import { Icon } from './Icon';
 
 function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const post = usePost();
+  // Only an editor has a cursor to insert at. Copy is always there, so the block keeps a way to
+  // get the code out even where this button is hidden.
+  const { insertAtCursor } = useCapabilities();
   const [copied, setCopied] = useState(false);
   // Highlighting is the costly part of a code block and its inputs rarely change.
   const html = useMemo(() => highlight(code, lang), [code, lang]);
@@ -26,14 +30,16 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
           <button className="icon-btn small" onClick={copy} title="Copy code" aria-label="Copy code">
             <Icon name={copied ? 'check' : 'copy'} size={13} />
           </button>
-          <button
-            className="icon-btn small"
-            onClick={() => post({ type: 'insertCode', code })}
-            title="Insert at cursor"
-            aria-label="Insert at cursor"
-          >
-            <Icon name="insert" size={13} />
-          </button>
+          {insertAtCursor && (
+            <button
+              className="icon-btn small"
+              onClick={() => post({ type: 'insertCode', code })}
+              title="Insert at cursor"
+              aria-label="Insert at cursor"
+            >
+              <Icon name="insert" size={13} />
+            </button>
+          )}
         </span>
       </div>
       <pre>

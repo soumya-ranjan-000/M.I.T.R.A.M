@@ -134,6 +134,41 @@ describe('loading a different chat', () => {
   });
 });
 
+describe('what the host says it can do', () => {
+  it('offers nothing editor-specific until the host says otherwise', () => {
+    // Absent means no, deliberately. A host that never sends this gets a reduced UI; the opposite
+    // default would give every new host a set of buttons that do nothing when pressed.
+    expect(initialChatState().capabilities).toEqual({});
+  });
+
+  it('records what the host offers', () => {
+    const state = after([{ type: 'capabilities', capabilities: { insertAtCursor: true, openFile: true } }]);
+    expect(state.capabilities).toEqual({ insertAtCursor: true, openFile: true });
+  });
+
+  it('replaces the set rather than merging into it', () => {
+    // A host that stops offering something must be able to say so. Merging would make a
+    // capability impossible to withdraw once granted.
+    const was = after([{ type: 'capabilities', capabilities: { insertAtCursor: true, openFile: true } }]);
+    const now = after([{ type: 'capabilities', capabilities: { openFile: true } }], was);
+    expect(now.capabilities).toEqual({ openFile: true });
+    expect(now.capabilities.insertAtCursor).toBeUndefined();
+  });
+
+  it('keeps them when a different chat is loaded', () => {
+    // Capabilities belong to the host, not the conversation. Dropping them on a chat switch
+    // would make the editor buttons vanish halfway through a session.
+    const able = after([{ type: 'capabilities', capabilities: { openInTerminal: true } }]);
+    expect(after([{ type: 'loadMessages', messages: [] }], able).capabilities).toEqual({ openInTerminal: true });
+  });
+
+  it('is not a transcript event, so it is never batched behind a stream', () => {
+    // It is sent first, before any content. Routing it through the batcher would delay it by a
+    // frame and let a transcript render with the wrong buttons.
+    expect(isTranscriptEvent({ type: 'capabilities', capabilities: {} })).toBe(false);
+  });
+});
+
 describe('the status note', () => {
   it('is cleared once the agent produces real output', () => {
     const noted = after([{ type: 'statusNote', text: 'Searching the workspace…' }]);

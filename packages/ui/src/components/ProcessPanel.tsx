@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { formatElapsed } from '@mitram/core/protocol/activity';
 import type { ProcessAction, ProcessView } from '@mitram/core/protocol';
 import { usePost } from '../TransportContext';
+import { useCapabilities } from '../CapabilitiesContext';
 import { Icon } from './Icon';
 import { LiveLog, lastLines } from './LiveLog';
 
@@ -29,6 +30,9 @@ function statusText(p: ProcessView, now: number): string {
 export function ProcessPanel({ processes, selected, onSelect, log, onAsk }: Props) {
   const [now, setNow] = useState(() => Date.now());
   const post = usePost();
+  // Only a host with real terminals can hand a process over to one. Stop, restart and copy work
+  // anywhere, so the panel keeps everything else.
+  const { openInTerminal } = useCapabilities();
   // Inside the component, not beside it: reaching the host is now a hook, and a hook called at
   // module level is a crash that nothing in the build would catch.
   const act = (id: string, action: ProcessAction) => post({ type: 'processAction', id, action });
@@ -100,9 +104,11 @@ export function ProcessPanel({ processes, selected, onSelect, log, onAsk }: Prop
             <button onClick={() => act(current.id, 'restart')} title="Run the same command again">
               <Icon name="retry" size={12} /> Restart
             </button>
-            <button onClick={() => act(current.id, 'terminal')} title="Show it in a VS Code terminal, where you can also type to it">
-              <Icon name="terminal" size={12} /> Open in terminal
-            </button>
+            {openInTerminal && (
+              <button onClick={() => act(current.id, 'terminal')} title="Show it in a VS Code terminal, where you can also type to it">
+                <Icon name="terminal" size={12} /> Open in terminal
+              </button>
+            )}
             <button onClick={() => post({ type: 'copyCode', code: lastLines(log, Infinity) })} title="Copy its output">
               <Icon name="copy" size={12} /> Copy
             </button>

@@ -1,11 +1,15 @@
 import { memo, useState } from 'react';
 import type { RetrievedRef } from '@mitram/core/protocol';
 import { usePost } from '../TransportContext';
+import { useCapabilities } from '../CapabilitiesContext';
 import { Icon } from './Icon';
 
 /** The files a local search attached to the user's message before the agent started, each one a link. */
 export const RetrievedCard = memo(function RetrievedCard({ files }: { files: RetrievedRef[] }) {
   const post = usePost();
+  // Where nothing can open a file, the list still says which files were attached: it is the
+  // opening that goes, not the information.
+  const { openFile } = useCapabilities();
   const [open, setOpen] = useState(false);
   const label = `Attached ${files.length} related file${files.length === 1 ? '' : 's'}`;
 
@@ -27,15 +31,24 @@ export const RetrievedCard = memo(function RetrievedCard({ files }: { files: Ret
         <ul className="retrieved-list">
           {files.map((f) => (
             <li key={f.path}>
-              <button
-                onClick={() => post({ type: 'openFile', path: f.path, line: f.startLine })}
-                title={`Open ${f.path} at line ${f.startLine}`}
-              >
-                <span className="retrieved-path">{f.path}</span>
-                <span className="retrieved-lines">
-                  {f.startLine}–{f.endLine}
+              {openFile ? (
+                <button
+                  onClick={() => post({ type: 'openFile', path: f.path, line: f.startLine })}
+                  title={`Open ${f.path} at line ${f.startLine}`}
+                >
+                  <span className="retrieved-path">{f.path}</span>
+                  <span className="retrieved-lines">
+                    {f.startLine}–{f.endLine}
+                  </span>
+                </button>
+              ) : (
+                <span className="retrieved-static">
+                  <span className="retrieved-path">{f.path}</span>
+                  <span className="retrieved-lines">
+                    {f.startLine}–{f.endLine}
+                  </span>
                 </span>
-              </button>
+              )}
             </li>
           ))}
         </ul>

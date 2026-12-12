@@ -165,6 +165,31 @@ export interface ChangedFileView {
   revertible: boolean;
 }
 
+/**
+ * What the host can actually do, so the UI only offers what will work.
+ *
+ * Every flag here answers "would pressing this button do anything?". The UI hides the affordance
+ * when the answer is no, rather than sending a message nobody handles — which looks to the user
+ * like the app is broken, and is worse than the feature simply not being there.
+ *
+ * Absent means "no", deliberately: a host that forgets to send this gets a UI with nothing
+ * editor-specific in it, which is merely reduced. The opposite default would give every new host
+ * a set of dead buttons, and that is the failure this message exists to prevent.
+ *
+ * Only three flags, one per real gap. There is no flag for showing a diff, because every host
+ * can: `EditorPort.showDiff` is implemented for both. Inventing one would repeat the mistake of
+ * `PromptsPort` and `showDiff` themselves — a shape designed with no consumer, which came out
+ * wrong both times.
+ */
+export interface Capabilities {
+  /** Paste a code block into the editor the user was last in. */
+  insertAtCursor?: boolean;
+  /** Open a file from a card, at a line. */
+  openFile?: boolean;
+  /** Attach a background process to a real terminal the user can type into. */
+  openInTerminal?: boolean;
+}
+
 /** A background process, for the terminals panel. */
 export interface ProcessView {
   id: string;
@@ -291,6 +316,8 @@ export type HostToWebview =
   | { type: 'modelInfo'; model: string }
   /** How the transcript is drawn, from the user's settings. */
   | { type: 'displaySettings'; collapseToolCalls: boolean; agenticMode: boolean; autoApproveAll: boolean }
+  /** What this host can do, so the UI offers nothing that would not work. Sent first, at `ready`. */
+  | { type: 'capabilities'; capabilities: Capabilities }
   | { type: 'board'; board: Board }
   | { type: 'budgetReached'; reason: PauseReason; steps: number }
   /** Every background process in the window. */

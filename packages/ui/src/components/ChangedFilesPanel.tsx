@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ChangedFileView } from '@mitram/core/protocol';
 import { usePost } from '../TransportContext';
+import { useCapabilities } from '../CapabilitiesContext';
 import { Icon } from './Icon';
 
 const KIND: Record<ChangedFileView['kind'], { letter: string; label: string }> = {
@@ -36,6 +37,8 @@ interface Props {
 /** Every file this chat changed, compared with before the chat, each one a diff away. */
 export function ChangedFilesPanel({ files, turnFiles, busy }: Props) {
   const post = usePost();
+  // The diff is always available; only opening the file in an editor is not.
+  const { openFile } = useCapabilities();
   const [open, setOpen] = useState(true);
   if (files.length === 0) return null;
 
@@ -88,18 +91,21 @@ export function ChangedFilesPanel({ files, turnFiles, busy }: Props) {
                   {dir && <span className="changes-dir">{dir}</span>}
                   <Counts added={f.added} removed={f.removed} />
                 </button>
-                {f.kind === 'deleted' ? (
-                  <Spacer />
-                ) : (
-                  <button
-                    className="icon-btn small"
-                    onClick={() => post({ type: 'openFile', path: f.path, line: 1 })}
-                    title={`Open ${f.path}`}
-                    aria-label={`Open ${f.path}`}
-                  >
-                    <Icon name="file" size={13} />
-                  </button>
-                )}
+                {/* No spacer where the host cannot open files at all: the column does not exist
+                    on any row, so there is nothing to stay aligned with. */}
+                {openFile &&
+                  (f.kind === 'deleted' ? (
+                    <Spacer />
+                  ) : (
+                    <button
+                      className="icon-btn small"
+                      onClick={() => post({ type: 'openFile', path: f.path, line: 1 })}
+                      title={`Open ${f.path}`}
+                      aria-label={`Open ${f.path}`}
+                    >
+                      <Icon name="file" size={13} />
+                    </button>
+                  ))}
                 {!f.revertible && !busy && <Spacer />}
                 {f.revertible && !busy && (
                   <button
