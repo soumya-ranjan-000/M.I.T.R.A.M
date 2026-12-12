@@ -1,19 +1,27 @@
 import * as path from 'node:path';
-import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent } from 'electron';
-import type { HostToWebview, WebviewToHost } from '@mitram/core/protocol';
+import { app, BrowserWindow, ipcMain, nativeTheme, shell, type IpcMainEvent } from 'electron';
+import { isWebviewToHost, type HostToWebview, type WebviewToHost } from '@mitram/core/protocol';
+import { isSafeExternal } from './safety';
+import { createEditorPort } from './ports/editor';
+import { createSystemPort } from './ports/system';
 
 /**
  * The Electron main process.
  *
- * A SHELL, deliberately. It opens a window, loads the same renderer bundle the extension loads,
- * and speaks the protocol — but it is not wired to an agent. Nothing in `packages/core` is
- * started here, because the desktop host has no `EditorPort` or `SystemPort` implementations
- * yet; see the README next to this file for exactly what is missing.
+ * Still a shell, but no longer an empty one. It opens a window, loads the same renderer bundle
+ * the extension loads, and now holds real `EditorPort` and `SystemPort` implementations — so
+ * copying text, opening a file and moving one to the recycle bin work here. What is still
+ * missing is the agent: nothing in `packages/core` is started, so a message is not answered by
+ * a model. See the README next to this file.
  *
  * Wiring a half-working agent in would be worse than wiring none: a window that answers some
  * messages and silently ignores others is far harder to reason about than one that says plainly
  * what it cannot do.
  */
+
+/** Built once. Both are stateless, so there is no reason for a window to own them. */
+const editor = createEditorPort();
+const system = createSystemPort();
 
 /** Where the staged renderer lives, next to the compiled main process. See `scripts/stage.mjs`. */
 const RENDERER = path.join(__dirname, 'index.html');
@@ -27,7 +35,17 @@ function createWindow(): BrowserWindow {
     minHeight: 520,
     // Hidden until the first paint, so the window never shows an unstyled flash.
     show: false,
-    backgroundColor: '#1f1f1f',
+    /*
+     * Matched to the OS, because the stylesheet is.
+     *
+     * `standalone.css` sets `color-scheme: light dark` and builds every colour with
+     * `light-dark()`, so with no theme class the page follows the system preference. A hardcoded
+     * dark background therefore painted dark grey and then flipped to white on a light-mode
+     * machine — the flash `backgroundColor` exists to prevent, pointing the wrong way. The two
+     * values here are `--vscode-editor-background` from that file, which is the one this
+     * briefly stands in for.
+     */
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f1f' : '#ffffff',
     webPreferences: {
       preload: PRELOAD,
 
@@ -70,45 +88,50 @@ function createWindow(): BrowserWindow {
 }
 
 /**
- * Whether a URL is safe to hand to the user's browser.
- *
- * Checked against an allowlist of schemes rather than a denylist: `file:` would open a local
- * file, and `javascript:` hands execution straight back to the page it came from. Anything not
- * named here is dropped rather than guessed at.
- */
-function isSafeExternal(url: string): boolean {
-  try {
-    return ['https:', 'http:', 'mailto:'].includes(new URL(url).protocol);
-  } catch {
-    return false;
-  }
-}
-
-/**
  * The host half of the protocol.
  *
- * Only `ready` is answered, and the answer is the honest one: this host can do nothing
- * editor-specific, so it sends `capabilities: {}`. By the rule set in 10.22 the UI reads an
- * absent flag as "no" and hides those affordances, which is why the window shows no "Insert at
- * cursor" and no "Open in terminal" rather than buttons that do nothing when pressed.
+ * What this host claims is exactly what it implements. `openFile` is offered because
+ * `shell.openPath` really does open a file; the other three are left absent because they are
+ * not possible here — there is no cursor to insert at, no terminal emulator, and no diff
+ * viewer. By the rule set in 10.22 the UI reads an absent flag as "no" and removes those
+ * buttons rather than disabling them, so what remains is a window with no dead affordances.
+ *
+ * The messages that need an agent are still unanswered. That is the honest state: a window that
+ * acknowledged them would look functional when it is not.
  */
-function handleMessage(event: IpcMainEvent, message: WebviewToHost): void {
+function handleMessage(event: IpcMainEvent, raw: unknown): void {
+  // Everything arriving here crossed a process boundary from the renderer, so it is checked
+  // rather than trusted. `isWebviewToHost` is the same validator the extension uses — a
+  // compromised renderer gets no more reach over IPC than it has over `postMessage`.
+  if (!isWebviewToHost(raw)) return;
+  const message: WebviewToHost = raw;
+
   const reply = (response: HostToWebview) => {
     if (!event.sender.isDestroyed()) event.sender.send('mitram:to-renderer', response);
   };
 
   switch (message.type) {
     case 'ready':
-      reply({ type: 'capabilities', capabilities: {} });
+      reply({ type: 'capabilities', capabilities: { openFile: true } });
       reply({
         type: 'error',
         message: 'This window is a shell: the agent is not wired up yet. See packages/desktop/README.md.',
       });
       return;
 
+    // The three below need no agent: they are the host doing something on the user's behalf,
+    // which is precisely what the ports are for.
+    case 'openFile':
+      void editor.openFile?.(message.path, message.line);
+      return;
+
+    case 'copyCode':
+      void system.copyText(message.code);
+      return;
+
     default:
-      // Deliberately silent. Every other message needs an agent and the ports behind it, and
-      // acknowledging them would make the window look functional when it is not.
+      // Deliberately silent. Every other message needs an agent behind it, and acknowledging
+      // them would make the window look functional when it is not.
       return;
   }
 }

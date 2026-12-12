@@ -36,7 +36,9 @@
     if (theme !== 'system') document.body.className = `vscode-${theme}`;
 
     const capabilities =
-      params.get('caps') === 'none' ? {} : { insertAtCursor: true, openFile: true, openInTerminal: true };
+      params.get('caps') === 'none'
+        ? {}
+        : { insertAtCursor: true, openFile: true, openInTerminal: true, showDiff: true };
 
     // Everything the renderer sent us, so the harness can be checked rather than assumed.
     const sent = [];

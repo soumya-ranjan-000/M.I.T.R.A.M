@@ -498,6 +498,30 @@ const transportMutations = [
   },
 ];
 
+const desktopSafetyMutations = [
+  {
+    what: 'the scheme allowlist becomes a denylist, so anything unlisted is opened',
+    edits: [
+      {
+        find: `    return SAFE_SCHEMES.includes(new URL(url).protocol);`,
+        replace: `    return !['javascript:', 'file:'].includes(new URL(url).protocol);`,
+      },
+    ],
+    expect: 'is an allowlist, so a new scheme is refused until someone adds it',
+  },
+  {
+    what: 'a string that is not a URL at all is treated as safe',
+    edits: [{ find: `    // Not a URL at all. \`new URL\` throws on relative paths and on plain text.
+    return false;`, replace: `    return true;` }],
+    expect: 'refuses anything that is not a URL at all',
+  },
+  {
+    what: 'file: joins the allowlist, so a link can open anything on disk',
+    edits: [{ find: `const SAFE_SCHEMES = ['https:', 'http:', 'mailto:'];`, replace: `const SAFE_SCHEMES = ['https:', 'http:', 'mailto:', 'file:'];` }],
+    expect: 'refuses file:',
+  },
+];
+
 const chatStateMutations = [
   {
     what: 'capabilities are merged, so one granted can never be withdrawn',
@@ -734,6 +758,14 @@ const suites = [
     tests: 'packages/ui/src/__tests__/transport.test.ts',
     typecheck: 'packages/ui/tsconfig.json',
     mutations: transportMutations,
+  },
+  {
+    // The desktop host's safety rules. Reachable here for the same reason they are reachable
+    // from a test: this module imports no `electron`, so it loads outside the Electron runtime.
+    target: 'packages/desktop/src/safety.ts',
+    tests: 'test/desktopHost.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopSafetyMutations,
   },
 ];
 

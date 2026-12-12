@@ -176,10 +176,11 @@ export interface ChangedFileView {
  * editor-specific in it, which is merely reduced. The opposite default would give every new host
  * a set of dead buttons, and that is the failure this message exists to prevent.
  *
- * Only three flags, one per real gap. There is no flag for showing a diff, because every host
- * can: `EditorPort.showDiff` is implemented for both. Inventing one would repeat the mistake of
- * `PromptsPort` and `showDiff` themselves — a shape designed with no consumer, which came out
- * wrong both times.
+ * One flag per real gap, and each one is added only when a host actually lacks the feature.
+ * `showDiff` was deliberately left out when this was written, on the grounds that every host
+ * could show a diff — true while VS Code was the only host. The Electron window has no diff
+ * viewer, so the flag exists now. The rule it illustrates is worth keeping: a flag is earned by
+ * a host that cannot do the thing, not invented in advance for one that might not.
  */
 export interface Capabilities {
   /** Paste a code block into the editor the user was last in. */
@@ -188,6 +189,8 @@ export interface Capabilities {
   openFile?: boolean;
   /** Attach a background process to a real terminal the user can type into. */
   openInTerminal?: boolean;
+  /** Show a proposed change in a diff viewer. */
+  showDiff?: boolean;
 }
 
 /** A background process, for the terminals panel. */

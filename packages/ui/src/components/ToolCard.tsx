@@ -1,6 +1,7 @@
 import { memo, useState } from 'react';
 import type { ToolCall } from '@mitram/core/protocol';
 import { commandExit } from '@mitram/core/protocol/steps';
+import { useCapabilities } from '../CapabilitiesContext';
 import { usePost } from '../TransportContext';
 import { Icon, IconName } from './Icon';
 import { LiveLog, lastLines } from './LiveLog';
@@ -48,6 +49,8 @@ export function StatusIndicator({ status }: { status: ToolCall['status'] }) {
 
 export const ToolCard = memo(function ToolCard({ tool }: { tool: ToolCall }) {
   const post = usePost();
+  // A host without a diff viewer gets no "View diff" button, rather than one that does nothing.
+  const { showDiff } = useCapabilities();
   const decide = (decision: 'approve' | 'reject' | 'always') =>
     post({ type: 'approval', id: tool.id, decision });
   const pending = tool.status === 'pending';
@@ -134,7 +137,7 @@ export const ToolCard = memo(function ToolCard({ tool }: { tool: ToolCall }) {
       )}
       {pending && (
         <div className="actions">
-          {(tool.name === 'edit_file' || tool.name === 'create_file') && (
+          {showDiff && (tool.name === 'edit_file' || tool.name === 'create_file') && (
             <button onClick={() => post({ type: 'viewDiff', id: tool.id })} title="Open the proposed change in the diff editor">
               <Icon name="diff" /> View diff
             </button>
