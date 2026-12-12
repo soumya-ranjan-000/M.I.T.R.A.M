@@ -1,6 +1,7 @@
 import * as path from 'node:path';
-import { app, BrowserWindow, ipcMain, nativeTheme, shell, type IpcMainEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell, type IpcMainEvent } from 'electron';
 import { isWebviewToHost, type HostToWebview, type WebviewToHost } from '@mitram/core/protocol';
+import { buildMenuTemplate, README_URL } from './menu';
 import { isSafeExternal } from './safety';
 import { createEditorPort } from './ports/editor';
 import { createSystemPort } from './ports/system';
@@ -138,8 +139,30 @@ function handleMessage(event: IpcMainEvent, raw: unknown): void {
   }
 }
 
+/**
+ * Replaces Electron's built-in menu.
+ *
+ * Without this call the default template ships, and it offers every user Reload, Force Reload
+ * and Toggle DevTools — one keystroke from a blank window with no obvious way back, or a
+ * developer pane nobody asked for. Those three are kept only in an unpackaged build.
+ *
+ * Setting `null` instead would be worse than either: on Linux and Windows the menu is what binds
+ * the clipboard accelerators, so removing it stops Ctrl+C and Ctrl+V working in the composer.
+ */
+function installMenu(): void {
+  const template = buildMenuTemplate({
+    isMac: process.platform === 'darwin',
+    showDevTools: !app.isPackaged,
+    appName: app.getName(),
+    // Through the port, so the scheme allowlist applies to this URL like any other.
+    onOpenReadme: () => void system.openExternal(README_URL),
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 app.whenReady().then(() => {
   ipcMain.on('mitram:to-host', handleMessage);
+  installMenu();
   createWindow();
 
   // macOS keeps the process alive with no windows; clicking the dock icon reopens one.

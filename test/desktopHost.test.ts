@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { buildMenuTemplate, README_URL } from '../packages/desktop/src/menu';
 import { isSafeExternal } from '../packages/desktop/src/safety';
 
 /**
@@ -152,5 +153,88 @@ describe('the View diff button', () => {
     // regression in the host that works.
     const provider = readFileSync(join(__dirname, '..', 'src', 'webview', 'ChatViewProvider.ts'), 'utf8');
     expect(provider).toMatch(/capabilities:\s*\{[^}]*showDiff:\s*true/);
+  });
+});
+
+describe('the application menu', () => {
+  const build = (over: Partial<Parameters<typeof buildMenuTemplate>[0]> = {}) =>
+    buildMenuTemplate({ isMac: false, showDevTools: false, appName: 'M.I.T.R.A.M', onOpenReadme: () => {}, ...over });
+
+  /** Every `role` in the template, however deeply nested. */
+  function roles(template: unknown[]): string[] {
+    const out: string[] = [];
+    for (const item of template as { role?: string; submenu?: unknown[] }[]) {
+      if (item.role) out.push(item.role);
+      if (Array.isArray(item.submenu)) out.push(...roles(item.submenu));
+    }
+    return out;
+  }
+
+  const labels = (template: unknown[]) => (template as { label?: string }[]).map((i) => i.label);
+
+  it('keeps the clipboard roles, which is the whole reason there is a menu', () => {
+    // Menu.setApplicationMenu(null) would have removed the menu bar and the accelerators with
+    // it: on Linux and Windows these roles are what bind Ctrl+C, Ctrl+V and Ctrl+A. Losing them
+    // means a user cannot copy out of the transcript or paste into the composer.
+    for (const role of ['cut', 'copy', 'paste', 'selectAll', 'undo', 'redo']) {
+      expect(roles(build()), `${role} binds a key the composer needs`).toContain(role);
+    }
+  });
+
+  it('does not offer DevTools or Reload in a packaged build', () => {
+    // Electron's *default* menu ships all three to every user, which is what this window was
+    // doing until now — one keystroke from a blank window with no obvious way back.
+    const packaged = roles(build({ showDevTools: false }));
+    expect(packaged).not.toContain('toggleDevTools');
+    expect(packaged).not.toContain('reload');
+    expect(packaged).not.toContain('forceReload');
+  });
+
+  it('still offers them to developers, who need them', () => {
+    const dev = roles(build({ showDevTools: true }));
+    expect(dev).toContain('toggleDevTools');
+    expect(dev).toContain('reload');
+  });
+
+  it('puts the application menu first on macOS, and nowhere else', () => {
+    // macOS takes the first menu as the application menu whatever it contains, so without this
+    // the File menu would be swallowed into it and come out mangled.
+    expect(labels(build({ isMac: true }))[0]).toBe('M.I.T.R.A.M');
+    expect(roles(build({ isMac: true }))).toContain('appMenu');
+    expect(labels(build({ isMac: false }))[0]).toBe('&File');
+    expect(roles(build({ isMac: false }))).not.toContain('appMenu');
+  });
+
+  it('offers Quit where each platform expects it', () => {
+    // On macOS the OS puts Quit in the application menu, so a second one under File is wrong.
+    expect(roles(build({ isMac: false }))).toContain('quit');
+    const mac = build({ isMac: true }) as { label?: string; submenu?: { role?: string }[] }[];
+    const file = mac.find((m) => m.label === '&File');
+    expect(file?.submenu?.map((i) => i.role)).not.toContain('quit');
+  });
+
+  it('promises nothing the window cannot do', () => {
+    // No "New chat" item: `newChat` is a message the renderer sends *to* the host, and there is
+    // no host-to-renderer equivalent, so the item would have nothing to send. This window has no
+    // session storage either.
+    expect(JSON.stringify(build())).not.toMatch(/New chat/i);
+  });
+
+  it('opens a README link the allowlist will accept', () => {
+    // It goes out through SystemPort.openExternal, so a file: path would be refused at runtime
+    // and the Help item would silently do nothing.
+    expect(isSafeExternal(README_URL)).toBe(true);
+  });
+
+  it('is labelled with a name a person would recognise', () => {
+    /*
+     * `app.getName()` falls back to `name` in package.json, which here is the npm scope
+     * `@mitram/desktop` — so the Help item read "About @mitram/desktop" in a real launch until
+     * `productName` was added. electron-builder.yml sets the same string, but only for packaged
+     * builds, so dev and production disagreed.
+     */
+    const pkg = JSON.parse(readFileSync(join(DESKTOP, '..', 'package.json'), 'utf8'));
+    expect(pkg.productName, 'without this Electron shows the npm scope to users').toBe('M.I.T.R.A.M');
+    expect(pkg.productName).not.toMatch(/^@|\//);
   });
 });

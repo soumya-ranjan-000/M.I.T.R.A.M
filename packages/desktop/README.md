@@ -102,7 +102,7 @@ What is missing before it could run for real:
 - `EditorPort.activeContext`, `openTabs`, `insertAtCursor` and `showDiff`, which need an editor
   or a diff viewer this window does not have.
 
-## Two decisions worth naming
+## Three decisions worth naming
 
 **The scheme allowlist lives in `safety.ts`, which imports no `electron`.** Outside the Electron
 runtime `require('electron')` returns the _path of a binary_ rather than the API, so any module
@@ -114,6 +114,40 @@ including the mutation where the allowlist quietly becomes a denylist.
 about, and the recycle bin is what makes being wrong survivable. Falling back to `fs.unlink`
 when trashing fails would quietly turn a recoverable mistake into a permanent one, so a failure
 is reported instead.
+
+**There is a menu, rather than no menu.** `Menu.setApplicationMenu(null)` is the obvious way to
+get rid of a menu bar nobody reads, and it is the wrong one: on Linux and Windows the menu is
+what binds the standard accelerators, so removing it stops <kbd>Ctrl</kbd>+<kbd>C</kbd> and
+<kbd>Ctrl</kbd>+<kbd>V</kbd> working in the composer. The Edit roles in `menu.ts` are there to
+hold those keys, not because anyone will click them.
+
+Leaving the menu alone was also wrong, which is what the window was doing until now: with no
+`Menu` call at all Electron installs its own template, and that one offers **Reload**, **Force
+Reload** and **Toggle DevTools** to every user — one keystroke from a blank window with no
+obvious way back. Those three survive only while `app.isPackaged` is false.
+
+`menu.ts` imports `electron` **type-only**, so the import erases at compile time and the test
+runner can load the module — the same trick as `safety.ts`, and the same reason: the decisions
+worth testing are kept where a test can reach them.
+
+## Two ways to check a running window, one of which lies
+
+`scripts/inspect-window.mjs` attaches over CDP and reports what the page renders. It reads the
+colour scheme **twice**, before and after clearing Playwright's override, and prints both:
+`connectOverCDP` applies a `prefers-color-scheme` override by default, so a naive reading
+reports the _tool's_ theme as though it were the window's. The gap between `asEmulated` and
+`asReal` is the bug, which is why both are printed rather than just the corrected one.
+
+CDP cannot see the menu bar at all — it is native, not part of the page. The way to check that
+is to append a probe to the built `dist/main.js` and run `electron .`, so the app starts the
+normal way with its own `package.json` beside it. Running a probe script directly
+(`electron scripts/probe.cjs`) does **not** work: Electron then treats it as a scriptless app
+and reports its own name, which looks exactly like a naming bug that is not there.
+
+That distinction found a real one. `app.getName()` falls back to `name` in `package.json`, which
+is the npm scope `@mitram/desktop`, so Help read **About @mitram/desktop** in a real launch.
+`electron-builder.yml` sets `productName`, but only for packaged builds, so development and
+production disagreed. `package.json` now sets it too.
 
 ## Trying it
 

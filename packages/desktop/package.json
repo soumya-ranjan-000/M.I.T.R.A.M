@@ -1,5 +1,7 @@
 {
   "name": "@mitram/desktop",
+  "//productName": "What the user sees: menus, the window title, the About item. Electron prefers this over `name`, which is an npm scope and would otherwise be shown as 'About @mitram/desktop'. electron-builder.yml sets the same string, but only for packaged builds.",
+  "productName": "M.I.T.R.A.M",
   "private": true,
   "version": "0.9.0",
   "description": "Electron shell for M.I.T.R.A.M. Scaffolded, not yet installed or wired to an agent.",

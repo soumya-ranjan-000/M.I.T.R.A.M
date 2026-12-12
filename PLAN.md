@@ -386,6 +386,18 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   The scheme allowlist lives in `safety.ts`, which imports no `electron`: outside the runtime `require('electron')` returns the path of a binary, so a module importing it cannot be loaded by a test at all. 18 tests, 3 new mutations: **78/78**. Suite at **1,312 in 69 files**.
 
+- [x] **10.23c** A real application menu, and two measurements that were reporting the tool rather than the window.
+
+  **The window was shipping Electron's default menu.** Not a decision — there was no `Menu` call in `main.ts` at all, so the built-in template applied, offering every user **Reload**, **Force Reload** and **Toggle DevTools**. One keystroke from a blank window with no obvious way back. `menu.ts` replaces it, and those three survive only while `app.isPackaged` is false.
+
+  **Deleting the menu would have been worse than leaving it.** `Menu.setApplicationMenu(null)` removes the bar and the accelerators with it: on Linux and Windows the Edit roles are what bind <kbd>Ctrl</kbd>+<kbd>C</kbd> and <kbd>Ctrl</kbd>+<kbd>V</kbd>, so a user could not copy out of the transcript or paste into the composer. The roles are there to hold the keys, not to be clicked. There is no **New chat** item, because `newChat` is a message the renderer sends _to_ the host and has no host-to-renderer equivalent — it would have been a menu entry with nothing to send.
+
+  **A screenshot from the user corrected a claim I had made as fact.** `inspect-window.mjs` reported the window light, and I reported that onwards as the machine being in light mode. Both false: `connectOverCDP` applies a `prefers-color-scheme` override by default, so the script was measuring Playwright. The window is dark, `nativeTheme` agrees, and the script now reads the scheme twice and prints `asEmulated` beside `asReal` — the gap between them is the bug, so hiding it behind one corrected number would repeat the mistake.
+
+  **The same class of error, caught the second time.** CDP cannot see a native menu bar, so the menu was probed by running `electron scripts/probe.cjs` — which makes Electron treat it as a scriptless app and report _its own_ name, printing "About Electron" and looking exactly like a naming bug. Appending the probe to the built `dist/main.js` and running `electron .` starts the app normally, and that found a real one: `app.getName()` falls back to `name`, the npm scope, so Help read **About @mitram/desktop**. `electron-builder.yml` set `productName` for packaged builds only, so dev and production disagreed; `package.json` sets it now.
+
+  `menu.ts` imports `electron` type-only, so it erases and the runner can load it — the same trick as `safety.ts`. 8 tests, four hand-written breakages all caught, including the Edit roles vanishing and DevTools escaping the `isPackaged` guard. Suite at **1,320 in 69 files**; **78/78** mutations.
+
 - [ ] **10.24** Project picker: open a folder, recents, one window per project; storage keyed by the folder's real path so two projects never share history.
 - [ ] **10.25** Node implementations of all eight ports; `NodeFilePort` reused as-is.
 - [ ] **10.26** IPC bridge for `HostToWebview`/`WebviewToHost`, validated with the existing `isWebviewToHost`.
