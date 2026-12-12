@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { formatElapsed } from '@mitram/core/protocol/activity';
 import type { TaskView } from '@mitram/core/protocol';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { TaskStatus } from './Header';
 
 const RUNNING = new Set<TaskView['status']>(['working', 'waiting', 'queued']);
 
 /** Other chats the agent is working on, or finished while you were away: click one to open it. */
 export function TaskList({ tasks }: { tasks: TaskView[] }) {
+  const post = usePost();
   const [now, setNow] = useState(() => Date.now());
   const running = tasks.some((t) => RUNNING.has(t.status));
   useEffect(() => {
@@ -23,7 +24,7 @@ export function TaskList({ tasks }: { tasks: TaskView[] }) {
       <ul>
         {tasks.map((t) => (
           <li key={t.id}>
-            <button className={`bg-task ${t.status}`} onClick={() => postToHost({ type: 'switchSession', id: t.id })} title={`Open "${t.title}"`}>
+            <button className={`bg-task ${t.status}`} onClick={() => post({ type: 'switchSession', id: t.id })} title={`Open "${t.title}"`}>
               <TaskStatus status={t.status} />
               <span className="bg-task-text">
                 <span className="bg-task-title">{t.title}</span>

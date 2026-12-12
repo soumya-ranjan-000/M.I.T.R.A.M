@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { formatElapsed } from '@mitram/core/protocol/activity';
 import type { ProcessAction, ProcessView } from '@mitram/core/protocol';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { Icon } from './Icon';
 import { LiveLog, lastLines } from './LiveLog';
 
@@ -22,14 +22,16 @@ function statusText(p: ProcessView, now: number): string {
   return `exited ${p.exitCode ?? '?'}`;
 }
 
-const act = (id: string, action: ProcessAction) => postToHost({ type: 'processAction', id, action });
-
 /**
  * Commands the agent left running (dev servers, watchers): a chip above the composer that opens a
  * panel with each one's live output and buttons to stop, restart or open it in a terminal.
  */
 export function ProcessPanel({ processes, selected, onSelect, log, onAsk }: Props) {
   const [now, setNow] = useState(() => Date.now());
+  const post = usePost();
+  // Inside the component, not beside it: reaching the host is now a hook, and a hook called at
+  // module level is a crash that nothing in the build would catch.
+  const act = (id: string, action: ProcessAction) => post({ type: 'processAction', id, action });
   const running = processes.filter((p) => p.status === 'running');
   useEffect(() => {
     if (!running.length) return;
@@ -39,7 +41,7 @@ export function ProcessPanel({ processes, selected, onSelect, log, onAsk }: Prop
 
   // Stream the shown process's output, and stop when the panel closes.
   useEffect(() => {
-    postToHost({ type: 'watchProcess', id: selected ?? undefined });
+    post({ type: 'watchProcess', id: selected ?? undefined });
   }, [selected]);
   // The shown process was removed: close.
   useEffect(() => {
@@ -101,7 +103,7 @@ export function ProcessPanel({ processes, selected, onSelect, log, onAsk }: Prop
             <button onClick={() => act(current.id, 'terminal')} title="Show it in a VS Code terminal, where you can also type to it">
               <Icon name="terminal" size={12} /> Open in terminal
             </button>
-            <button onClick={() => postToHost({ type: 'copyCode', code: lastLines(log, Infinity) })} title="Copy its output">
+            <button onClick={() => post({ type: 'copyCode', code: lastLines(log, Infinity) })} title="Copy its output">
               <Icon name="copy" size={12} /> Copy
             </button>
             <button onClick={() => onAsk(current)} title="Ask the agent to read its output and tell you what is wrong">

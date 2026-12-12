@@ -9,7 +9,8 @@
     // Relative, and no baseUrl: TypeScript 7 removed baseUrl and rejects non-relative targets.
     // Paths are resolved against this file, so they hold for every config that extends it.
     "paths": {
-      "@mitram/core/*": ["./packages/core/*"]
+      "@mitram/core/*": ["./packages/core/*"],
+      "@mitram/ui/*": ["./packages/ui/src/*"]
     }
   }
 }

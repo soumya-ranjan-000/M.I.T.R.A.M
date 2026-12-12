@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ChangedFileView } from '@mitram/core/protocol';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { Icon } from './Icon';
 
 const KIND: Record<ChangedFileView['kind'], { letter: string; label: string }> = {
@@ -35,6 +35,7 @@ interface Props {
 
 /** Every file this chat changed, compared with before the chat, each one a diff away. */
 export function ChangedFilesPanel({ files, turnFiles, busy }: Props) {
+  const post = usePost();
   const [open, setOpen] = useState(true);
   if (files.length === 0) return null;
 
@@ -54,14 +55,14 @@ export function ChangedFilesPanel({ files, turnFiles, busy }: Props) {
         {!busy && (
           <span className="changes-actions">
             {turnFiles.length > 0 && (
-              <button onClick={() => postToHost({ type: 'revert' })} title={`Restore the files the last turn changed:\n${turnFiles.join('\n')}`}>
+              <button onClick={() => post({ type: 'revert' })} title={`Restore the files the last turn changed:\n${turnFiles.join('\n')}`}>
                 <Icon name="undo" size={13} /> Undo last turn
               </button>
             )}
-            <button onClick={() => postToHost({ type: 'keepChatChanges' })} title="Keep these changes and clear the list">
+            <button onClick={() => post({ type: 'keepChatChanges' })} title="Keep these changes and clear the list">
               <Icon name="check" size={13} /> Keep
             </button>
-            <button onClick={() => postToHost({ type: 'revertChat' })} title="Put every file back as it was before this chat">
+            <button onClick={() => post({ type: 'revertChat' })} title="Put every file back as it was before this chat">
               <Icon name="retry" size={13} /> Revert all
             </button>
           </span>
@@ -77,7 +78,7 @@ export function ChangedFilesPanel({ files, turnFiles, busy }: Props) {
               <li key={f.path} className={f.kind}>
                 <button
                   className="changes-file"
-                  onClick={() => postToHost({ type: 'viewChatChange', path: f.path })}
+                  onClick={() => post({ type: 'viewChatChange', path: f.path })}
                   title={`${f.path}: show what this chat changed`}
                 >
                   <span className="changes-kind" title={KIND[f.kind].label} aria-label={KIND[f.kind].label}>
@@ -92,7 +93,7 @@ export function ChangedFilesPanel({ files, turnFiles, busy }: Props) {
                 ) : (
                   <button
                     className="icon-btn small"
-                    onClick={() => postToHost({ type: 'openFile', path: f.path, line: 1 })}
+                    onClick={() => post({ type: 'openFile', path: f.path, line: 1 })}
                     title={`Open ${f.path}`}
                     aria-label={`Open ${f.path}`}
                   >
@@ -103,7 +104,7 @@ export function ChangedFilesPanel({ files, turnFiles, busy }: Props) {
                 {f.revertible && !busy && (
                   <button
                     className="icon-btn small"
-                    onClick={() => postToHost({ type: 'revertChatFile', path: f.path })}
+                    onClick={() => post({ type: 'revertChatFile', path: f.path })}
                     title={f.kind === 'created' ? `Delete ${f.path} (moves it to the trash)` : `Put ${f.path} back as it was before this chat`}
                     aria-label={`Revert ${f.path}`}
                   >

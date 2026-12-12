@@ -39,7 +39,8 @@ import { ThinkingBlock } from './components/ThinkingBlock';
 import { OPEN_PROCESS_EVENT, ToolCard } from './components/ToolCard';
 import { Usage } from './components/UsageBar';
 import { WorkingStatus } from './components/WorkingStatus';
-import { onHostMessage, postToHost } from './vscode';
+import { useHostMessage, usePost } from './TransportContext';
+import { createBatcher } from './batcher';
 
 interface ErrorState {
   message: string;
@@ -111,138 +112,130 @@ export function App() {
   // bar never covers it with an older one. Measured whenever the bar is shown.
   const pinZone = useRef(84);
   const [pinned, setPinned] = useState<number | null>(null);
+  const post = usePost();
+
+  // Transcript events are applied once per frame, in order, instead of once each: a fast stream
+  // or a burst of tool updates then costs one render, not dozens.
+  const [transcript] = useState(() =>
+    createBatcher<HostToWebview>((events) =>
+      setMessages((prev) => events.reduce((messages, event) => applyHostEvent(messages, event), prev)),
+    ),
+  );
+
+  // Declared before the 'ready' effect below so the subscription is in place first: effects run
+  // in the order they are written, and a reply to 'ready' must not arrive before we listen.
+  useHostMessage((msg) => {
+    switch (msg.type) {
+      case 'statusNote':
+        setStatusNote(msg.text);
+        break;
+      case 'steering':
+        setSteering(msg.count);
+        break;
+      case 'streamDelta':
+      case 'thinkingDelta':
+      case 'toolStart':
+      case 'toolUpdate':
+      case 'toolAllowRule':
+      case 'toolNote':
+      case 'notice':
+        // Real output has begun, so a passing status no longer applies.
+        if (msg.type !== 'notice') setStatusNote('');
+        transcript.add(msg);
+        break;
+      case 'streamEnd':
+        transcript.flush();
+        setStatusNote('');
+        setSteering(0);
+        setBusy(false);
+        if (planTurn.current) setPlanReady(true);
+        break;
+      case 'board':
+        setBoard(msg.board);
+        break;
+      case 'runInProgress':
+        // The view was reopened while the agent kept working: pick the run back up.
+        planTurn.current = msg.plan;
+        setBusySince(msg.since);
+        setBusy(true);
+        break;
+      case 'budgetReached':
+        setBudget({ reason: msg.reason, steps: msg.steps });
+        break;
+      case 'modelInfo':
+        setModel(msg.model);
+        break;
+      case 'displaySettings':
+        setCollapseSteps(msg.collapseToolCalls);
+        setAgenticMode(msg.agenticMode);
+        setAutoApproveAll(msg.autoApproveAll);
+        break;
+      case 'tasks':
+        setTasks(msg.tasks);
+        break;
+      case 'processes':
+        setProcesses(msg.list);
+        break;
+      case 'processOutput': {
+        const { id, text, reset } = msg;
+        setProcessLog((prev) =>
+          reset || prev.id !== id ? { id, text } : { id, text: (prev.text + text).slice(-MAX_LIVE_OUTPUT_CHARS) },
+        );
+        break;
+      }
+      case 'planReady':
+        setPlanReady(true);
+        break;
+      case 'error':
+        transcript.flush();
+        setStatusNote('');
+        setError({ message: msg.message, needsSetup: !!msg.needsSetup });
+        setSteering(0);
+        setBusy(false);
+        setPlanReady(false);
+        break;
+      case 'loadMessages':
+        // A different transcript: events still waiting belong to the old one.
+        transcript.discard();
+        setMessages(msg.messages);
+        setStatusNote('');
+        setUsage(null);
+        setPlanReady(false);
+        setBudget(null);
+        setSteering(0);
+        setBusy(false);
+        setError(null);
+        stickToBottom.current = true;
+        break;
+      case 'usage':
+        setUsage(msg);
+        break;
+      case 'checkpoint':
+        setChangedFiles(msg.files);
+        break;
+      case 'chatChanges':
+        setChatChanges(msg.files);
+        break;
+      case 'sessions':
+        setSessions(msg.list);
+        setActiveId(msg.activeId);
+        break;
+      case 'contextInfo':
+        setActiveFile(msg.file);
+        setHasSelection(msg.hasSelection);
+        setHasWorkspace(msg.hasWorkspace);
+        break;
+      case 'mcpStatus':
+        setMcp({ servers: msg.servers, presets: msg.presets, problems: msg.problems });
+        break;
+    }
+  });
 
   useEffect(() => {
-    // Transcript events are applied once per frame, in order, instead of once each: a fast stream
-    // or a burst of tool updates then costs one render, not dozens.
-    let queue: HostToWebview[] = [];
-    let frame = 0;
-    const flush = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      const batch = queue;
-      queue = [];
-      if (batch.length) setMessages((prev) => batch.reduce((messages, event) => applyHostEvent(messages, event), prev));
-    };
-    const enqueue = (event: HostToWebview) => {
-      queue.push(event);
-      frame ||= requestAnimationFrame(flush);
-    };
-
-    const off = onHostMessage((msg) => {
-      switch (msg.type) {
-        case 'statusNote':
-          setStatusNote(msg.text);
-          break;
-        case 'steering':
-          setSteering(msg.count);
-          break;
-        case 'streamDelta':
-        case 'thinkingDelta':
-        case 'toolStart':
-        case 'toolUpdate':
-        case 'toolAllowRule':
-        case 'toolNote':
-        case 'notice':
-          // Real output has begun, so a passing status no longer applies.
-          if (msg.type !== 'notice') setStatusNote('');
-          enqueue(msg);
-          break;
-        case 'streamEnd':
-          flush();
-          setStatusNote('');
-          setSteering(0);
-          setBusy(false);
-          if (planTurn.current) setPlanReady(true);
-          break;
-        case 'board':
-          setBoard(msg.board);
-          break;
-        case 'runInProgress':
-          // The view was reopened while the agent kept working: pick the run back up.
-          planTurn.current = msg.plan;
-          setBusySince(msg.since);
-          setBusy(true);
-          break;
-        case 'budgetReached':
-          setBudget({ reason: msg.reason, steps: msg.steps });
-          break;
-        case 'modelInfo':
-          setModel(msg.model);
-          break;
-        case 'displaySettings':
-          setCollapseSteps(msg.collapseToolCalls);
-          setAgenticMode(msg.agenticMode);
-          setAutoApproveAll(msg.autoApproveAll);
-          break;
-        case 'tasks':
-          setTasks(msg.tasks);
-          break;
-        case 'processes':
-          setProcesses(msg.list);
-          break;
-        case 'processOutput': {
-          const { id, text, reset } = msg;
-          setProcessLog((prev) =>
-            reset || prev.id !== id ? { id, text } : { id, text: (prev.text + text).slice(-MAX_LIVE_OUTPUT_CHARS) },
-          );
-          break;
-        }
-        case 'planReady':
-          setPlanReady(true);
-          break;
-        case 'error':
-          flush();
-          setStatusNote('');
-          setError({ message: msg.message, needsSetup: !!msg.needsSetup });
-          setSteering(0);
-          setBusy(false);
-          setPlanReady(false);
-          break;
-        case 'loadMessages':
-          // A different transcript: events still waiting belong to the old one.
-          queue = [];
-          if (frame) cancelAnimationFrame(frame);
-          frame = 0;
-          setMessages(msg.messages);
-          setStatusNote('');
-          setUsage(null);
-          setPlanReady(false);
-          setBudget(null);
-          setSteering(0);
-          setBusy(false);
-          setError(null);
-          stickToBottom.current = true;
-          break;
-        case 'usage':
-          setUsage(msg);
-          break;
-        case 'checkpoint':
-          setChangedFiles(msg.files);
-          break;
-        case 'chatChanges':
-          setChatChanges(msg.files);
-          break;
-        case 'sessions':
-          setSessions(msg.list);
-          setActiveId(msg.activeId);
-          break;
-        case 'contextInfo':
-          setActiveFile(msg.file);
-          setHasSelection(msg.hasSelection);
-          setHasWorkspace(msg.hasWorkspace);
-          break;
-        case 'mcpStatus':
-          setMcp({ servers: msg.servers, presets: msg.presets, problems: msg.problems });
-          break;
-      }
-    });
-    postToHost({ type: 'ready' });
-    return () => {
-      off();
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, []);
+    post({ type: 'ready' });
+    // Anything still queued describes a view that is going away.
+    return () => transcript.discard();
+  }, [post, transcript]);
 
   // A background command's card opens the terminals panel on its process.
   useEffect(() => {
@@ -255,7 +248,7 @@ export function App() {
   useEffect(() => {
     if (!busy) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) postToHost({ type: 'stop' });
+      if (e.key === 'Escape' && !e.defaultPrevented) post({ type: 'stop' });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -342,7 +335,7 @@ export function App() {
       ]);
       setError(null);
       startWorking();
-      postToHost({ type: 'sendMessage', text, includeActive, mentions, plan, images, files });
+      post({ type: 'sendMessage', text, includeActive, mentions, plan, images, files });
     },
     [startWorking],
   );
@@ -355,19 +348,19 @@ export function App() {
   function runSlash(command: SlashCommand) {
     switch (command.name) {
       case 'new':
-        postToHost({ type: 'newChat' });
+        post({ type: 'newChat' });
         break;
       case 'undo':
-        postToHost({ type: 'revert' });
+        post({ type: 'revert' });
         break;
       case 'plan':
         setPlanMode((v) => !v);
         break;
       case 'model':
-        postToHost({ type: 'pickModel' });
+        post({ type: 'pickModel' });
         break;
       case 'permissions':
-        postToHost({ type: 'managePermissions' });
+        post({ type: 'managePermissions' });
         break;
       case 'mcp':
         openMcp();
@@ -377,7 +370,7 @@ export function App() {
 
   /** Opens the MCP panel, asking the host for fresh server state as it opens. */
   function openMcp() {
-    postToHost({ type: 'mcpRefresh' });
+    post({ type: 'mcpRefresh' });
     setMcpOpen(true);
   }
 
@@ -385,13 +378,13 @@ export function App() {
     setMessages((prev) => [...prev, { role: 'user', text: CONTINUE_TEXT }]);
     setError(null);
     startWorking();
-    postToHost({ type: 'continueRun' });
+    post({ type: 'continueRun' });
   }
 
   function retry() {
     setError(null);
     startWorking();
-    postToHost({ type: 'retry' });
+    post({ type: 'retry' });
   }
 
   // The plan panel shows the board, so its tool calls are not shown as cards.
@@ -519,10 +512,10 @@ export function App() {
               <div className="actions">
                 {error.needsSetup ? (
                   <>
-                    <button onClick={() => postToHost({ type: 'setApiKey' })}>
+                    <button onClick={() => post({ type: 'setApiKey' })}>
                       <Icon name="key" /> Set API key
                     </button>
-                    <button onClick={() => postToHost({ type: 'openSettings' })}>
+                    <button onClick={() => post({ type: 'openSettings' })}>
                       <Icon name="settings" /> Settings
                     </button>
                   </>

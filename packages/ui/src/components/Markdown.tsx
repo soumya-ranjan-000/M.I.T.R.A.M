@@ -3,16 +3,17 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { highlight } from '../highlight';
 import { splitMarkdown } from '../markdownChunks';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { Icon } from './Icon';
 
 function CodeBlock({ code, lang }: { code: string; lang?: string }) {
+  const post = usePost();
   const [copied, setCopied] = useState(false);
   // Highlighting is the costly part of a code block and its inputs rarely change.
   const html = useMemo(() => highlight(code, lang), [code, lang]);
 
   function copy() {
-    postToHost({ type: 'copyCode', code });
+    post({ type: 'copyCode', code });
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   }
@@ -27,7 +28,7 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
           </button>
           <button
             className="icon-btn small"
-            onClick={() => postToHost({ type: 'insertCode', code })}
+            onClick={() => post({ type: 'insertCode', code })}
             title="Insert at cursor"
             aria-label="Insert at cursor"
           >

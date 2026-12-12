@@ -1,13 +1,16 @@
 # One core, many hosts — desktop app plan
 
-> **Status: Phases 10A and 10B are built; 10C is under way (10.12 and 10.13 done).** Phase 10 in
-> `PLAN.md` tracks the steps. What exists today: `packages/core` (72 files, host-independent) and
+> **Status: Phases 10A, 10B and 10C are built; 10D is under way (10.19 done).** Phase 10 in
+> `PLAN.md` tracks the steps. What exists today: `packages/core` (82 files, host-independent) and
 > `packages/ui` (`@mitram/ui`), wired as npm workspaces, with hosts importing core through a
 > `@mitram/core/*` alias; the eight ports in `packages/core/ports/`, their VS Code
 > implementations in `src/ports/vscodePorts.ts`, and in-memory fakes in `test/fakes/ports.ts`;
-> and `core/session/` holding the run-state model, the delta batcher and `ChatSessions`.
-> `src/` is down from 12 files importing `vscode` to 5, and `ChatViewProvider.ts` from 2,238
-> lines to 2,109. Three deviations from the design below, all deliberate:
+> `core/session/` holding the run-state model, the delta batcher, `ChatSessions`, `RunQueue` and
+> the view builders; `core/safety/approvalLedger.ts`, `core/mcp/addServerFlow.ts` and
+> `core/diff/diffView.ts`; and the UI reaching its host through `createTransport()` rather than a
+> hard-wired `acquireVsCodeApi`. `src/` is down from 12 files importing `vscode` to 5, and
+> `ChatViewProvider.ts` from 2,238 lines to 1,802. Four deviations from the design below, all
+> deliberate:
 >
 > - **The extension stays at the repo root for now.** `packages/vscode/` is deferred: moving the
 >   manifest, `media/` and `dist/` is the part that can break `vsce` packaging, and it buys
@@ -18,11 +21,19 @@
 >   through `node_modules/@types/vscode`, and remapping `paths` does not block it either
 >   (TypeScript falls back to normal resolution). `test/coreBoundary.test.ts` checks the rule over
 >   the source, which is also the only way to cover esbuild and Vite — they ignore `tsconfig`.
-> - **`PromptsPort`, `SystemPort` and `EditorPort` have no VS Code implementation yet.** Their
->   only consumers are the `showQuickPick`/`showInputBox`/`showMessage` call sites inside
->   `ChatViewProvider`, which Phase 10C extracts. Writing the adapters first would be dead code
->   with nothing to hold it honest. The interfaces and their fakes exist, so 10C can move those
->   flows straight onto them.
+> - **Six of the eight ports are implemented; `SystemPort` and most of `EditorPort` are not.**
+>   Secrets, KeyValue, Config, Paths, Prompts and `Editor.showDiff` have VS Code implementations.
+>   `EditorPort`'s other four methods are still plain host code that nothing routes through a
+>   port — `toActiveContext` (`ChatViewProvider.ts:1768`) and `openTabPaths` (1784) as
+>   module-level functions, `openFile` (1652) and `insertCode` (1664) as private methods, the
+>   last named differently from the `insertAtCursor` the port declares. `SystemPort` has no
+>   implementation at all. Each is written when a real consumer needs it, which is what caught
+>   the wrong signatures in `PromptsPort` and `showDiff`.
+> - **`ChatViewProvider.ts` will not reach ~800 lines by the end of 10C, and that is accepted.**
+>   It stands at 1,802. What remains is genuinely host-bound — webview hosting, the pseudoterminal
+>   mirror, editor tracking, settings listeners and the post-add MCP work — so the remaining
+>   reduction comes from 10E moving the host into `packages/vscode/`, not from further extraction
+>   into core. Stated here rather than quietly missed.
 
 ## Scope
 
@@ -67,7 +78,7 @@ Node. The seams that matter already exist:
 | `LogSink`                       | `src/logging.ts:6`                | The output channel is injected                                                            |
 | `NotifierDeps`                  | `src/notifications/Notifier.ts:6` | Notification policy is already pure (`policy.ts`)                                         |
 | Message protocol                | `src/webview/protocol.ts:1-2`     | Documented as free of vscode/node imports, imported by both sides                         |
-| UI transport                    | `webview-ui/src/vscode.ts`        | **18 lines**, the only `acquireVsCodeApi` call in the UI                                  |
+| UI transport                    | `webview-ui/src/vscode.ts`        | **18 lines**, the only `acquireVsCodeApi` call in the UI (10.19 replaced it)              |
 
 So this is a **move-and-inject** job, not a rewrite. The risky part is `ChatViewProvider.ts`
 (2,238 lines), which mixes host-neutral orchestration with VS Code plumbing. Splitting it is the
@@ -392,7 +403,7 @@ Moves to core:
 
 Stays in `packages/vscode/`: webview hosting + CSP/nonce HTML, the `showQuickPick`/`showInputBox`
 call sites behind `PromptsPort`, `vscode.diff` + `ProposalContentProvider`, active-editor tracking,
-the `Pseudoterminal` mirror (1985–2031), open-file/insert-code, and the settings/save listeners.
+the `Pseudoterminal` mirror (1544–1586), open-file/insert-code, and the settings/save listeners.
 
 **Done when:** `ChatViewProvider.ts` is under ~800 lines and consists of port implementations and
 message forwarding; `ChatSession` is driven end-to-end in tests with fake ports and a fake
@@ -400,7 +411,21 @@ provider; the extension behaves identically.
 
 ### Phase 10D: UI transport + theme
 
-- [ ] **10.19** Replace `ui/src/vscode.ts` with `createTransport()` returning `{post, subscribe}`, provided via React context. Three implementations: `webview` (today's `acquireVsCodeApi`), `electron` (`contextBridge` IPC), `websocket` (Phase 11). The 55 `postToHost` call sites become one hook. Keep the `requestAnimationFrame` batching at `App.tsx:118-130` — it is why a fast stream costs one render.
+- [x] **10.19** `ui/src/vscode.ts` replaced by `createTransport()` returning `{post, subscribe}`, provided via React context. Its `postToHost` call sites are now one `usePost()` hook across eleven files, and `onHostMessage` is `useHostMessage()`. (This plan said 55 call sites; counting rather than trusting the number gives **53**, spread over eleven files — `App.tsx` 12, `Composer` and `McpPanel` 10 each, and the rest in ones and twos.)
+  - `ui/src/transport.ts` — `createTransport(bridge)` over an injected `Bridge`, with `createWebviewTransport()` (today's `acquireVsCodeApi`) and `createElectronTransport()` (the preload bridge) on top of it.
+  - `ui/src/TransportContext.tsx` — `TransportProvider`, `usePost()`, `useHostMessage()`. The message handler is held in a ref and read on each message, so a handler that closes over changing state stays current without the subscription being torn down and rebuilt on every render.
+  - `ui/src/batcher.ts` — the `requestAnimationFrame` batching from `App.tsx:118-130`, lifted out as `createBatcher(deliver, timer)`. The timer is injected, so what is batched can be tested without a browser or a real frame clock. `App.tsx`'s three uses map onto `add`, `flush` (on `streamEnd` and `error`) and `discard` (on `loadMessages`, where anything queued describes the transcript being replaced).
+
+  **Only two of the three implementations are written.** `websocket` is Phase 11's, and writing it now would be a third transport with no host to talk to — the same dead-code trap that 10B's deferred ports fell into twice, where a shape invented without a consumer turned out wrong (`PromptsPort`, then `EditorPort.showDiff`).
+
+  **The move surfaced two latent bugs, both host-dependence at the wrong moment.** `acquireVsCodeApi()` ran at _module load_ in the old `vscode.ts`: outside a webview it threw before React had started, so the window went blank with no way to say why. It is now called inside `createWebviewTransport()`, and the renderer loads anywhere — which is precisely what an Electron window needs. Separately, `ProcessPanel` declared `const act = (id, action) => postToHost(…)` beside the component; reaching the host is a hook now, and a hook called at module level is a crash that nothing in the build would catch, so it moved inside.
+
+  `createElectronTransport()` **throws** when `window.mitram` is missing rather than returning a transport that silently drops everything. A missing preload means no button in the app does anything, and a window that is inert for an unknown reason costs far more to diagnose than one loud message at startup. The bridge it expects is two functions and never `ipcRenderer` itself (10.26's rule, stated here because this is the side that would consume it): a renderer handed `ipcRenderer` can send on _any_ channel, which turns one XSS bug in rendered Markdown into arbitrary IPC.
+
+  **UI tests live in `packages/ui/src/__tests__/`, not `test/`,** and the reason is structural rather than stylistic: the root `tsconfig` has `lib: ["ES2022"]` with no DOM, so a test that touches the renderer cannot be type-checked from there, while `packages/ui/tsconfig.json` already has DOM types and includes `src`. `vitest.config.ts` now includes both trees. `scripts/mutation-check.mjs` grew a per-suite `typecheck` project for the same reason — it had been type-checking every mutant against core's config, which would have reported every UI mutant as `INVALID`.
+
+  18 tests, seven rules mutation-checked. The script now covers twelve modules: **51/51 caught**, with all seven new mutations caught first time — the third clean first run, after 10.17 and 10.18.
+
 - [ ] **10.20** Extract the host-event state machine from `App.tsx:115-245` into a `useChatSession(transport)` hook, and the composer's pure input logic (mentions, slash dispatch, attachment limits) into testable modules. This is what a future mobile client reuses; it is also just better code.
 - [ ] **10.21** Introduce `ui/src/theme/standalone.css`: `:root` definitions for the 69 `--vscode-*` variables in light and dark, plus the `body.vscode-high-contrast` classes `styles.css:500` keys off. The webview build keeps using VS Code's own variables. (Rename to `--app-*` with a passthrough shim only if it stays cheap — it is cosmetic.)
 - [ ] **10.22** Capability flags in the protocol: the UI must hide "Insert at cursor", "Open in editor" and "Open in terminal" when the host does not offer them, rather than sending a message nobody handles. One `capabilities` message at `ready`.
@@ -413,7 +438,7 @@ provider; the extension behaves identically.
 - [ ] **10.24** Project picker: open a folder, a recents list, one window per project. This is `PathsPort.projectStorageDir()` in practice — storage keyed by the folder's real path so two projects never share chat history.
 - [ ] **10.25** Node implementations of all eight ports (table above). `NodeFilePort` is reused as-is.
 - [ ] **10.26** IPC bridge: `HostToWebview`/`WebviewToHost` over `ipcMain`/`ipcRenderer`, validated with the existing `isWebviewToHost` (`protocol.ts:413`). Never expose `ipcRenderer` itself to the renderer.
-- [ ] **10.27** Replacements for the editor-only features: an in-app diff panel (side-by-side, reusing the before/after data from 10.18), xterm.js for background process output (fed by the same `ProcessManager` events the pseudoterminal uses at `ChatViewProvider.ts:2003-2026`), `shell.openPath` for "open file", and no `insertAtCursor`.
+- [ ] **10.27** Replacements for the editor-only features: an in-app diff panel (side-by-side, reusing the before/after data from 10.18), xterm.js for background process output (fed by the same `ProcessManager` events the pseudoterminal uses at `ChatViewProvider.ts:1555-1582`), `shell.openPath` for "open file", and no `insertAtCursor`.
 - [ ] **10.28** Voice gets _simpler_: the renderer can call `getUserMedia` directly, so the loopback-server dance (`src/voice/voiceServer.ts`, which exists only because a webview has no microphone) is bypassed on desktop. Keep the server for the extension.
 - [ ] **10.29** Menus, keyboard shortcuts that do not fight app accelerators, single-instance lock, auto-update deferred, and a signed/notarised build later. `npm run dev:desktop` and `npm run package:desktop` for macOS/Windows/Linux.
 - [ ] **10.30** Docs: a desktop section in `README.md`, a CHANGELOG entry, and a note in `docs/RELEASING.md` covering the second artefact.
@@ -434,7 +459,7 @@ each needs a test:
 3. **Command allow-rules and MCP trust are host state, never project files**
    (`commandRules.ts:15`, `mcpTrust.ts:5`). Desktop keeps them in `userData`, keyed by project —
    not in the project folder, where they could be committed or shipped.
-4. **API keys never traverse the renderer** (`ChatViewProvider.ts:297-304`). `PromptsPort.input`
+4. **API keys never traverse the renderer** (`ChatViewProvider.ts:292-303`). `PromptsPort.input`
    must be a native window on desktop, not a webview modal.
 5. **Path containment**: `resolveInWorkspace` (`workspaceGuard.ts:14`) assumes exactly one root.
    The desktop window model (one project per window) matches that; do not loosen it.

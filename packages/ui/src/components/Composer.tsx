@@ -11,7 +11,7 @@ import {
 } from '@mitram/core/protocol';
 import { SlashCommand, parseSlash, suggestSlash } from '@mitram/core/protocol/slashCommands';
 import { ImageSource, fileUris, rawToSource, toAttachment, toBase64, transferFiles } from '../images';
-import { onHostMessage, postToHost } from '../vscode';
+import { useHostMessage, usePost } from '../TransportContext';
 import { FileChip, ImageChip } from './Attachments';
 import { Icon } from './Icon';
 import { Usage, UsageBar } from './UsageBar';
@@ -72,30 +72,27 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const queryRef = useRef<string | null>(null);
   const listId = useId();
+  const post = usePost();
 
-  useEffect(
-    () =>
-      onHostMessage((msg: HostToWebview) => {
-        if (msg.type === 'fileResults' && msg.query === queryRef.current) {
-          setResults(msg.files);
-          setIndex(0);
-        } else if (msg.type === 'attachmentsPicked') {
-          addFiles(msg.files);
-          void addImages(msg.images.map(rawToSource));
-        } else if (msg.type === 'voiceState') {
-          setListening(msg.state === 'listening');
-        } else if (msg.type === 'voiceResult') {
-          // Added to what is already typed, never sent: the person reviews it first.
-          setText((prev) => (prev && !/\s$/.test(prev) ? `${prev} ` : prev) + msg.text);
-          setListening(false);
-          textareaRef.current?.focus();
-        } else if (msg.type === 'voiceError') {
-          setListening(false);
-          setHint(msg.message);
-        }
-      }),
-    [],
-  );
+  useHostMessage((msg: HostToWebview) => {
+    if (msg.type === 'fileResults' && msg.query === queryRef.current) {
+      setResults(msg.files);
+      setIndex(0);
+    } else if (msg.type === 'attachmentsPicked') {
+      addFiles(msg.files);
+      void addImages(msg.images.map(rawToSource));
+    } else if (msg.type === 'voiceState') {
+      setListening(msg.state === 'listening');
+    } else if (msg.type === 'voiceResult') {
+      // Added to what is already typed, never sent: the person reviews it first.
+      setText((prev) => (prev && !/\s$/.test(prev) ? `${prev} ` : prev) + msg.text);
+      setListening(false);
+      textareaRef.current?.focus();
+    } else if (msg.type === 'voiceError') {
+      setListening(false);
+      setHint(msg.message);
+    }
+  });
 
   useEffect(() => {
     if (!hint) return;
@@ -127,7 +124,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
     const match = MENTION_RE.exec(value.slice(0, caret));
     if (match) {
       queryRef.current = match[2];
-      postToHost({ type: 'searchFiles', query: match[2] });
+      post({ type: 'searchFiles', query: match[2] });
     } else {
       queryRef.current = null;
       setResults([]);
@@ -226,13 +223,13 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
     if (!pictures.length && !others.length && !uris.length) return false;
     void addImages(pictures);
     for (const file of others) void sendFileData(file);
-    if (uris.length) postToHost({ type: 'readFiles', uris });
+    if (uris.length) post({ type: 'readFiles', uris });
     return true;
   }
 
   async function sendFileData(file: File) {
     if (file.size > MAX_UPLOAD_BYTES) return setHint(`${file.name} is larger than ${MAX_UPLOAD_BYTES / 1_000_000} MB.`);
-    postToHost({ type: 'attachFileData', name: file.name || 'pasted file', data: await toBase64(file) });
+    post({ type: 'attachFileData', name: file.name || 'pasted file', data: await toBase64(file) });
   }
 
   function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
@@ -251,7 +248,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
 
   function chooseAttach(key: string) {
     setAttachOpen(false);
-    if (key === 'files') postToHost({ type: 'pickFiles' });
+    if (key === 'files') post({ type: 'pickFiles' });
     else startMention();
   }
 
@@ -274,7 +271,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
     const next = text && !/\s$/.test(text) ? `${text} @` : `${text}@`;
     setText(next);
     queryRef.current = '';
-    postToHost({ type: 'searchFiles', query: '' });
+    post({ type: 'searchFiles', query: '' });
     textareaRef.current?.focus();
   }
 
@@ -453,7 +450,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
               className={`tool-btn mode agentic${agenticMode ? ' on' : ''}`}
               aria-pressed={agenticMode}
               aria-label="Agentic mode: run MCP tools without asking unless destructive"
-              onClick={() => postToHost({ type: 'setAgenticMode', enabled: !agenticMode })}
+              onClick={() => post({ type: 'setAgenticMode', enabled: !agenticMode })}
               title={
                 agenticMode
                   ? 'Agentic mode is on: MCP tools run without asking, except calls that look destructive (deleting, publishing, paying, running code). Click to turn it off.'
@@ -467,7 +464,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
               className={`tool-btn mode approve-all${autoApproveAll ? ' on' : ''}`}
               aria-pressed={autoApproveAll}
               aria-label="Auto-approve all tool calls"
-              onClick={() => postToHost({ type: 'setAutoApproveAll', enabled: !autoApproveAll })}
+              onClick={() => post({ type: 'setAutoApproveAll', enabled: !autoApproveAll })}
               title={
                 autoApproveAll
                   ? 'Auto-approve is on: edits, commands and MCP tools run without asking. Blocked commands and tools stay blocked. Click to turn it off.'
@@ -477,14 +474,14 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
               <Icon name="shield" size={14} />
               <span>Auto</span>
             </button>
-            <button className="tool-btn model" onClick={() => postToHost({ type: 'pickModel' })} title={`Model: ${model} (click to change, or /model)`}>
+            <button className="tool-btn model" onClick={() => post({ type: 'pickModel' })} title={`Model: ${model} (click to change, or /model)`}>
               <Icon name="chip" size={14} />
               <span>{model || 'model'}</span>
             </button>
             <span className="spacer" />
             <button
               className={`tool-btn icon mic${listening ? ' on listening' : ''}`}
-              onClick={() => postToHost({ type: listening ? 'voiceCancel' : 'voiceStart' })}
+              onClick={() => post({ type: listening ? 'voiceCancel' : 'voiceStart' })}
               aria-pressed={listening}
               title={listening ? 'Listening in your browser. Click to cancel.' : 'Speak your prompt. A page opens in your browser to listen.'}
               aria-label={listening ? 'Cancel voice input' : 'Voice input'}
@@ -492,7 +489,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
               <Icon name="mic" size={14} />
             </button>
             {busy && !hasContent ? (
-              <button className="send-btn stop" onClick={() => postToHost({ type: 'stop' })} title="Stop (Esc)" aria-label="Stop">
+              <button className="send-btn stop" onClick={() => post({ type: 'stop' })} title="Stop (Esc)" aria-label="Stop">
                 <Icon name="stop" size={14} />
               </button>
             ) : (

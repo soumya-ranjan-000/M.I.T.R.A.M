@@ -413,6 +413,81 @@ const splitAttachmentsMutations = [
   },
 ];
 
+const batcherMutations = [
+  {
+    what: 'every event books its own frame, so a burst costs a render each',
+    edits: [{ find: `      handle ||= timer.schedule(() => {`, replace: `      handle = timer.schedule(() => {` }],
+    expect: 'books one frame for a burst, not one per event',
+  },
+  {
+    what: 'a frame that has already run still looks booked, so its handle is cancelled',
+    edits: [
+      {
+        find: `        handle = 0;
+        const batch = take();`,
+        replace: `        const batch = take();`,
+      },
+    ],
+    expect: 'cancels nothing for a frame that has already run',
+  },
+  {
+    what: 'an empty flush delivers anyway, re-rendering the transcript for no change',
+    edits: [
+      {
+        find: `      const batch = take();
+      // Delivering an empty batch would make callers re-render for nothing.
+      if (batch.length) deliver(batch);`,
+        replace: `      deliver(take());`,
+      },
+    ],
+    expect: 'delivers nothing when nothing is waiting',
+  },
+  {
+    what: 'discard delivers what it was asked to throw away',
+    edits: [
+      {
+        find: `    discard() {
+      take();
+    },`,
+        replace: `    discard() {
+      const batch = take();
+      if (batch.length) deliver(batch);
+    },`,
+      },
+    ],
+    expect: 'throws away what is waiting without delivering it',
+  },
+  {
+    what: 'a delivered batch is left in the queue and delivered again next frame',
+    edits: [
+      {
+        find: `    const batch = queue;
+    queue = [];`,
+        replace: `    const batch = queue;`,
+      },
+    ],
+    expect: 'starts a new batch after flushing',
+  },
+];
+
+const transportMutations = [
+  {
+    what: 'unsubscribing does nothing, so a gone component keeps receiving',
+    edits: [{ find: `    subscribe: (handler) => bridge.listen(handler),`, replace: `    subscribe: (handler) => (bridge.listen(handler), () => undefined),` }],
+    expect: 'stops delivering once unsubscribed',
+  },
+  {
+    what: 'a missing preload gives a transport that silently drops everything',
+    edits: [
+      {
+        find: `  if (!bridge) throw new Error('No Electron bridge on window.mitram: the preload script did not run.');`,
+        replace: `  if (!bridge) return { post: () => undefined, subscribe: () => () => undefined };`,
+      },
+    ],
+    expect: 'throws when the preload did not run',
+  },
+];
+
 const suites = [
   { target: 'packages/core/session/RunQueue.ts', tests: 'test/runQueue.test.ts', mutations: runQueueMutations },
   { target: 'packages/core/session/taskList.ts', tests: 'test/sessionViews.test.ts', mutations: taskListMutations },
@@ -424,6 +499,18 @@ const suites = [
   { target: 'packages/core/safety/approvalLedger.ts', tests: 'test/approvalLedger.test.ts', mutations: approvalLedgerMutations },
   { target: 'packages/core/mcp/addServerFlow.ts', tests: 'test/addServerFlow.test.ts', mutations: addServerFlowMutations },
   { target: 'packages/core/diff/diffView.ts', tests: 'test/diffView.test.ts', mutations: diffViewMutations },
+  {
+    target: 'packages/ui/src/batcher.ts',
+    tests: 'packages/ui/src/__tests__/batcher.test.ts',
+    typecheck: 'packages/ui/tsconfig.json',
+    mutations: batcherMutations,
+  },
+  {
+    target: 'packages/ui/src/transport.ts',
+    tests: 'packages/ui/src/__tests__/transport.test.ts',
+    typecheck: 'packages/ui/tsconfig.json',
+    mutations: transportMutations,
+  },
 ];
 
 let total = 0;
@@ -458,8 +545,9 @@ for (const suite of suites) {
 
       // A mutation that does not compile proves nothing: the tests would "fail" for the wrong
       // reason, or not run at all, and that must not be read as the suite having caught something.
+      // The UI is a separate project (DOM types, bundler resolution), so each suite says which.
       try {
-        execFileSync('npx', ['tsc', '--noEmit', '--project', 'packages/core/tsconfig.json'], { encoding: 'utf8', stdio: 'pipe' });
+        execFileSync('npx', ['tsc', '--noEmit', '--project', suite.typecheck ?? 'packages/core/tsconfig.json'], { encoding: 'utf8', stdio: 'pipe' });
       } catch {
         console.log(`  INVALID   ${what}\n            (the mutation does not compile; rewrite it)`);
         survived++;

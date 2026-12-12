@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { boardProgress } from '@mitram/core/agent/board';
 import type { Board, BoardStatus } from '@mitram/core/protocol';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { Icon } from './Icon';
 
 const STATUS_LABEL: Record<BoardStatus, string> = {
@@ -35,6 +35,7 @@ function TaskIcon({ status, busy }: { status: BoardStatus; busy: boolean }) {
 
 /** The agent's plan: what is done, what is under way, and what is left. */
 export function BoardPanel({ board, busy }: { board: Board; busy: boolean }) {
+  const post = usePost();
   const { total, done, unfinished } = boardProgress(board);
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
 
@@ -69,7 +70,7 @@ export function BoardPanel({ board, busy }: { board: Board; busy: boolean }) {
             </>
           )}
         </button>
-        <button className="icon-btn small" onClick={() => postToHost({ type: 'clearBoard' })} title="Clear the plan" aria-label="Clear the plan">
+        <button className="icon-btn small" onClick={() => post({ type: 'clearBoard' })} title="Clear the plan" aria-label="Clear the plan">
           <Icon name="x" size={12} />
         </button>
       </div>

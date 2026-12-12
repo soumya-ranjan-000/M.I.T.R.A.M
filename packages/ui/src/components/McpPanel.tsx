@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { McpPresetView, McpServerView, McpStatusKind } from '@mitram/core/protocol';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { Icon } from './Icon';
 
 interface Props {
@@ -37,6 +37,7 @@ function summary(server: McpServerView): string {
  * prompts, so an API key is never typed into this webview.
  */
 export function McpPanel({ servers, presets, problems, onClose }: Props) {
+  const post = usePost();
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,13 +67,13 @@ export function McpPanel({ servers, presets, problems, onClose }: Props) {
         <div className="mcp-head">
           <Icon name="plug" size={15} />
           <span className="mcp-title">MCP servers</span>
-          <button className="icon-btn" onClick={() => postToHost({ type: 'mcpAdd' })} title="Add a server" aria-label="Add a server">
+          <button className="icon-btn" onClick={() => post({ type: 'mcpAdd' })} title="Add a server" aria-label="Add a server">
             <Icon name="plus" size={15} />
           </button>
           <button
             className="icon-btn"
             disabled={!anyConnected && !servers.length}
-            onClick={() => postToHost({ type: 'mcpRestart' })}
+            onClick={() => post({ type: 'mcpRestart' })}
             title="Reconnect every server"
             aria-label="Reconnect every server"
           >
@@ -98,13 +99,13 @@ export function McpPanel({ servers, presets, problems, onClose }: Props) {
             <p>No MCP servers yet. They give the agent extra tools, such as a browser or your issue tracker.</p>
             <div className="mcp-suggestions">
               {presets.slice(0, 4).map((preset) => (
-                <button key={preset.id} className="mcp-suggestion" onClick={() => postToHost({ type: 'mcpAdd' })} title={preset.description}>
+                <button key={preset.id} className="mcp-suggestion" onClick={() => post({ type: 'mcpAdd' })} title={preset.description}>
                   {preset.label}
                   {preset.needsKey && <span className="mcp-chip">key</span>}
                 </button>
               ))}
             </div>
-            <button className="mcp-add-btn" onClick={() => postToHost({ type: 'mcpAdd' })}>
+            <button className="mcp-add-btn" onClick={() => post({ type: 'mcpAdd' })}>
               Add a server…
             </button>
           </div>
@@ -124,27 +125,27 @@ export function McpPanel({ servers, presets, problems, onClose }: Props) {
                 </div>
                 <div className="mcp-actions">
                   {server.oauth && (server.status === 'needs-auth' || server.status === 'failed') && server.enabled && (
-                    <button className="primary" onClick={() => postToHost({ type: 'mcpSignIn', id: server.id })}>
+                    <button className="primary" onClick={() => post({ type: 'mcpSignIn', id: server.id })}>
                       Sign in
                     </button>
                   )}
                   {server.oauth && server.signedIn && (
-                    <button onClick={() => postToHost({ type: 'mcpSignOut', id: server.id })} title="Forget the saved sign-in">
+                    <button onClick={() => post({ type: 'mcpSignOut', id: server.id })} title="Forget the saved sign-in">
                       Sign out
                     </button>
                   )}
                   {server.needsKey && (
-                    <button onClick={() => postToHost({ type: 'mcpSetKey', id: server.id })}>
+                    <button onClick={() => post({ type: 'mcpSetKey', id: server.id })}>
                       {server.hasKey ? 'Replace API key' : 'Set API key'}
                     </button>
                   )}
-                  <button onClick={() => postToHost({ type: 'mcpEnable', id: server.id, enabled: !server.enabled })}>
+                  <button onClick={() => post({ type: 'mcpEnable', id: server.id, enabled: !server.enabled })}>
                     {server.enabled ? 'Disable' : 'Enable'}
                   </button>
-                  <button disabled={!server.enabled} onClick={() => postToHost({ type: 'mcpRestart', id: server.id })}>
+                  <button disabled={!server.enabled} onClick={() => post({ type: 'mcpRestart', id: server.id })}>
                     Reconnect
                   </button>
-                  <button className="mcp-remove" onClick={() => postToHost({ type: 'mcpRemove', id: server.id })}>
+                  <button className="mcp-remove" onClick={() => post({ type: 'mcpRemove', id: server.id })}>
                     Remove
                   </button>
                 </div>

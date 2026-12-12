@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SessionSummary, TaskView } from '@mitram/core/protocol';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { Icon } from './Icon';
 
 interface Props {
@@ -17,6 +17,7 @@ interface Props {
 const ACTIVE = new Set<TaskView['status']>(['working', 'waiting', 'queued']);
 
 export function Header({ sessions, activeId, tasks, onOpenMcp, mcpConnected = 0 }: Props) {
+  const post = usePost();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const historyBtn = useRef<HTMLButtonElement>(null);
@@ -74,13 +75,13 @@ export function Header({ sessions, activeId, tasks, onOpenMcp, mcpConnected = 0 
         <Icon name="history" size={16} />
         {working > 0 && <span className={`icon-badge${waiting ? ' warn' : ''}`}>{working}</span>}
       </button>
-      <button className="icon-btn" onClick={() => postToHost({ type: 'newChat' })} title="New chat (/new)" aria-label="New chat">
+      <button className="icon-btn" onClick={() => post({ type: 'newChat' })} title="New chat (/new)" aria-label="New chat">
         <Icon name="plus" size={16} />
       </button>
       <button
         className="icon-btn"
         disabled={activeId === null}
-        onClick={() => activeId && postToHost({ type: 'deleteSession', id: activeId })}
+        onClick={() => activeId && post({ type: 'deleteSession', id: activeId })}
         title="Delete this chat"
         aria-label="Delete this chat"
       >
@@ -95,7 +96,7 @@ export function Header({ sessions, activeId, tasks, onOpenMcp, mcpConnected = 0 
         <Icon name="plug" size={16} />
         {mcpConnected > 0 && <span className="icon-badge">{mcpConnected}</span>}
       </button>
-      <button className="icon-btn" onClick={() => postToHost({ type: 'openSettings' })} title="Settings" aria-label="Settings">
+      <button className="icon-btn" onClick={() => post({ type: 'openSettings' })} title="Settings" aria-label="Settings">
         <Icon name="settings" size={16} />
       </button>
 
@@ -111,7 +112,7 @@ export function Header({ sessions, activeId, tasks, onOpenMcp, mcpConnected = 0 
                 onClick={() => {
                   setOpen(false);
                   historyBtn.current?.focus();
-                  if (s.id !== activeId) postToHost({ type: 'switchSession', id: s.id });
+                  if (s.id !== activeId) post({ type: 'switchSession', id: s.id });
                 }}
               >
                 {taskOf.has(s.id) && <TaskStatus status={taskOf.get(s.id)!.status} />}

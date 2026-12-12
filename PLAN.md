@@ -305,7 +305,17 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
 **Phase 10D: UI transport + theme**
 
-- [ ] **10.19** `createTransport()` returning `{post, subscribe}` via React context: `webview`, `electron`, `websocket`. Keeps today's `requestAnimationFrame` batching.
+- [x] **10.19** `createTransport()` returning `{post, subscribe}` via React context. `ui/src/vscode.ts` is gone and its `postToHost` call sites are now one `usePost()` hook across eleven files. (The plan said 55 call sites; the actual count at the time of the move was **53** — counted, not carried over.)
+  - `ui/src/transport.ts` — `createTransport(bridge)` over an injected `Bridge`, plus `createWebviewTransport()` and `createElectronTransport()`. The websocket one is **not** written: it belongs to Phase 11, and a third implementation with no host to talk to is the dead code this plan keeps avoiding.
+  - `ui/src/TransportContext.tsx` — `usePost()` and `useHostMessage()`. The handler is held in a ref and read per message, so a handler closing over changing state stays current without the subscription being torn down and rebuilt on every render.
+  - `ui/src/batcher.ts` — the `requestAnimationFrame` batching lifted out of `App.tsx` as `createBatcher(deliver, timer)`, with the timer injected so it can be driven by a test without a browser. 18 tests, seven rules mutation-checked.
+
+  **Two bugs fell out of the move, both from code that was host-dependent at the wrong moment.** `acquireVsCodeApi()` ran at module load, so outside a webview it threw before React had started and the window went blank with nothing to say why; it is now called inside `createWebviewTransport()`, and the renderer loads anywhere. And `ProcessPanel` had `const act = (...) => postToHost(...)` declared beside the component — reaching the host is a hook now, and a hook at module level is a crash no build step would catch, so it moved inside.
+
+  `createElectronTransport()` throws when `window.mitram` is missing rather than returning a transport that silently drops everything: a missing preload means no button in the app does anything, and that is far harder to diagnose than one loud message. The bridge it expects is two functions, never `ipcRenderer` — a renderer handed `ipcRenderer` can send on any channel, which turns one XSS bug in rendered Markdown into arbitrary IPC.
+
+  UI tests live in `packages/ui/src/__tests__/`, not `test/`: the root `tsconfig` has no DOM lib, so a test touching the renderer cannot be type-checked from there. `vitest.config.ts` includes both, and `scripts/mutation-check.mjs` now takes a per-suite typecheck project, since the UI is a separate one. Ten core modules plus these two: **51/51 caught**, all seven new mutations caught first time.
+
 - [ ] **10.20** Extract the host-event state machine from `App.tsx` into `useChatSession(transport)`, and the composer's pure input logic into testable modules — the parts a mobile client would reuse.
 - [ ] **10.21** `theme/standalone.css`: the 69 `--vscode-*` variables defined for light, dark and high contrast, so the same bundle renders outside a webview.
 - [ ] **10.22** Capability flags at `ready`: hide "Insert at cursor", "Open in editor" and "Open in terminal" where the host does not offer them.

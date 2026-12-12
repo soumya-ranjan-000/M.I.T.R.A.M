@@ -1,7 +1,7 @@
 import { memo, useState } from 'react';
 import type { ToolCall } from '@mitram/core/protocol';
 import { commandExit } from '@mitram/core/protocol/steps';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { Icon, IconName } from './Icon';
 import { LiveLog, lastLines } from './LiveLog';
 
@@ -47,8 +47,9 @@ export function StatusIndicator({ status }: { status: ToolCall['status'] }) {
 }
 
 export const ToolCard = memo(function ToolCard({ tool }: { tool: ToolCall }) {
+  const post = usePost();
   const decide = (decision: 'approve' | 'reject' | 'always') =>
-    postToHost({ type: 'approval', id: tool.id, decision });
+    post({ type: 'approval', id: tool.id, decision });
   const pending = tool.status === 'pending';
   // Tools from an MCP server reach outside the workspace, so they are marked as such.
   const isMcp = tool.name.startsWith('mcp__');
@@ -57,7 +58,7 @@ export const ToolCard = memo(function ToolCard({ tool }: { tool: ToolCall }) {
   const expandable = !pending && hasBody;
   // A finished edit opens as a diff when its card is clicked.
   const changed = tool.status === 'ok' && (tool.name === 'edit_file' || tool.name === 'create_file');
-  const viewChange = () => postToHost({ type: 'viewChange', id: tool.id });
+  const viewChange = () => post({ type: 'viewChange', id: tool.id });
   const exit = commandExit(tool);
   // A command left running in the background: its card links to its log.
   const processId = tool.name === 'run_command' ? /^Started background process (p\d+)/.exec(tool.output ?? '')?.[1] : undefined;
@@ -134,7 +135,7 @@ export const ToolCard = memo(function ToolCard({ tool }: { tool: ToolCall }) {
       {pending && (
         <div className="actions">
           {(tool.name === 'edit_file' || tool.name === 'create_file') && (
-            <button onClick={() => postToHost({ type: 'viewDiff', id: tool.id })} title="Open the proposed change in the diff editor">
+            <button onClick={() => post({ type: 'viewDiff', id: tool.id })} title="Open the proposed change in the diff editor">
               <Icon name="diff" /> View diff
             </button>
           )}

@@ -1,10 +1,11 @@
 import { memo, useState } from 'react';
 import type { RetrievedRef } from '@mitram/core/protocol';
-import { postToHost } from '../vscode';
+import { usePost } from '../TransportContext';
 import { Icon } from './Icon';
 
 /** The files a local search attached to the user's message before the agent started, each one a link. */
 export const RetrievedCard = memo(function RetrievedCard({ files }: { files: RetrievedRef[] }) {
+  const post = usePost();
   const [open, setOpen] = useState(false);
   const label = `Attached ${files.length} related file${files.length === 1 ? '' : 's'}`;
 
@@ -27,7 +28,7 @@ export const RetrievedCard = memo(function RetrievedCard({ files }: { files: Ret
           {files.map((f) => (
             <li key={f.path}>
               <button
-                onClick={() => postToHost({ type: 'openFile', path: f.path, line: f.startLine })}
+                onClick={() => post({ type: 'openFile', path: f.path, line: f.startLine })}
                 title={`Open ${f.path} at line ${f.startLine}`}
               >
                 <span className="retrieved-path">{f.path}</span>
