@@ -143,13 +143,45 @@ export interface ActiveEditorContext {
  * undefined, and the UI hides the affordances that are missing rather than sending a message
  * nobody handles.
  */
+/**
+ * One side of a diff.
+ *
+ * `file` means the real file on disk, not a copy of its text: a host that can do so should open
+ * it as the live document, so the user can edit in the diff and have it stick. `text` is a
+ * snapshot, which is the only honest option for content that no longer exists anywhere — the
+ * file as it was before a change, or a file since deleted.
+ */
+export type DiffSide = { kind: 'text'; text: string } | { kind: 'file'; abs: string };
+
+/** A diff to show: what to call it, and what goes on each side. */
+export interface DiffView {
+  title: string;
+  /** Workspace-relative, for naming the panes. */
+  path: string;
+  /**
+   * What this diff belongs to, so a host that has to hold its snapshots somewhere can drop them
+   * again when that thing is over — an approval id for a proposed change, the chat for a chat
+   * diff. Diffs opened twice for the same key replace each other rather than piling up.
+   */
+  key: string;
+  left: DiffSide;
+  right: DiffSide;
+}
+
 export interface EditorPort {
   activeContext?(): ActiveEditorContext | undefined;
   /** Workspace-relative paths of the files the user has open. */
   openTabs?(): string[];
   openFile?(abs: string, line?: number): Promise<void>;
   insertAtCursor?(text: string): Promise<boolean>;
-  showDiff?(title: string, before: string, after: string, path: string): Promise<void>;
+  /**
+   * Shows a diff. What to compare is decided in core; this only displays it.
+   *
+   * Takes a {@link DiffView} rather than two strings so a side can be the live file. The earlier
+   * `(title, before, after, path)` shape could not express that, and would have quietly turned
+   * the editable chat diff into a read-only pair of snapshots.
+   */
+  showDiff?(view: DiffView): Promise<void>;
 }
 
 /**

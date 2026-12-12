@@ -359,7 +359,19 @@ Moves to core:
 
   `scripts/mutation-check.mjs` now covers four modules: **25/25 caught**, with all seven new mutations caught first time and no survivors or `INVALID` results — the first clean run of the four.
 
-- [ ] **10.18** Diff **data**: computing before/after from `tool.propose`, `ChangeLog` and `chatChanges.original` moves to core; rendering stays in the host (`EditorPort.showDiff`).
+- [x] **10.18** Diff **data**: computing before/after from `tool.propose`, `ChangeLog` and `chatChanges.original` moves to core; rendering stays in the host (`EditorPort.showDiff`). **Completes Phase 10C.**
+  - `core/diff/diffView.ts` — `proposedChangeView`, `loggedChangeView`, `chatChangeView`. Pure: no `vscode`, no disk. Each decides what the two sides are and what to call the diff. 17 tests, six rules mutation-checked.
+  - `createEditorPort()` in `src/ports/vscodePorts.ts` — turns a side into something VS Code can open: a snapshot becomes a document served by `ProposalContentProvider`, a live side stays `vscode.Uri.file`. No `vscode.diff` call is left in `ChatViewProvider`.
+
+  **The port's signature had to change first, and this is the finding worth keeping.** As specified in 10B, `showDiff(title, before, after, path)` took two plain strings — and it had never been called, so nothing had tested the shape against a real use. Two strings cannot say _"this side is the live file on disk"_. The chat diff deliberately puts the real file on the right so that edits made inside the diff stick; the old code said so in a comment. Implementing the specified signature would have compiled, looked correct, and quietly made that diff read-only. It now takes a `DiffView` whose sides are `{kind:'text'}` or `{kind:'file'}`. That is the second time a port deferred from 10B turned out to be wrong in a way only a real consumer could reveal — `PromptsPort` was the first.
+
+  `DiffView` also needed a `key`. The host holds snapshots in `ProposalContentProvider` under the id of whatever owns them, so `ApprovalLedger.onSettle` can drop a preview once its approval is answered. A view model of just `{title, left, right}` would have left every preview in memory until the window reloaded.
+
+  One behaviour changed on purpose. `viewChange` used to serve its two sides lazily, reading them back out of the `ChangeLog` on demand through a `setResolver` hook. It now registers both snapshots like the other two diffs. This is not a copy — a JavaScript string is held by reference — and it removes a real edge case: `ChangeLog` trims itself, so a diff left open while the log filled up could have had its content evicted underneath it and gone blank. The resolver, its `change:` URI scheme and `setResolver` are all deleted, since nothing produced those URIs any more. (The provider still has no upper bound, but it never did: chat-key snapshots were never cleared either. Unchanged here, neither fixed nor worsened.)
+
+  `EditorPort` now has a VS Code implementation, but **only** `showDiff`. The port's other four methods are still host code that nothing routes through a port: `toActiveContext` (1808) and `openTabPaths` (1824) as module-level functions, `openFile` (1684) and `insertCode` (1696) as private methods — the last named differently from the `insertAtCursor` the port declares. `SystemPort` still has **no** implementation at all.
+
+  `scripts/mutation-check.mjs` now covers five modules: **31/31 caught**, with all six new mutations caught first time.
 
 Stays in `packages/vscode/`: webview hosting + CSP/nonce HTML, the `showQuickPick`/`showInputBox`
 call sites behind `PromptsPort`, `vscode.diff` + `ProposalContentProvider`, active-editor tracking,

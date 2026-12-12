@@ -4,7 +4,7 @@
 // provides. Anything with a decision in it belongs in core, not here.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { ConfigPort, Disposable, KeyValuePort, PathsPort, PromptsPort, SecretsPort } from '@mitram/core/ports';
+import type { ConfigPort, Disposable, EditorPort, KeyValuePort, PathsPort, PromptsPort, SecretsPort } from '@mitram/core/ports';
 
 const SECTION = 'mitram';
 
@@ -137,6 +137,30 @@ export function createPromptsPort(): PromptsPort {
         canSelectFiles: !options?.folders,
       });
       return picked?.map((uri) => uri.fsPath);
+    },
+  };
+}
+
+/**
+ * The editor itself. Only `showDiff` for now; the rest of `EditorPort` is optional by design and
+ * still lives in `ChatViewProvider`.
+ *
+ * What to compare, and what to call it, is decided in core (`core/diff/diffView.ts`). This turns
+ * each side into something VS Code can open: a snapshot becomes a document served by
+ * `ProposalContentProvider`, and a live side stays the real file on disk, so the user can edit in
+ * the diff and have it stick.
+ */
+export function createEditorPort(proposals: {
+  set(key: string, relPath: string, side: string, text: string): vscode.Uri;
+}): EditorPort {
+  return {
+    async showDiff(view) {
+      const side = (which: 'left' | 'right'): vscode.Uri => {
+        const value = view[which];
+        // A string is held by reference, so registering a snapshot costs an entry, not a copy.
+        return value.kind === 'file' ? vscode.Uri.file(value.abs) : proposals.set(view.key, view.path, which, value.text);
+      };
+      await vscode.commands.executeCommand('vscode.diff', side('left'), side('right'), view.title);
     },
   };
 }

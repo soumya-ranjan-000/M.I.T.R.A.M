@@ -258,11 +258,62 @@ const addServerFlowMutations = [
   },
 ];
 
+/**
+ * Which side of a diff is the live file and which is a snapshot.
+ *
+ * Getting this wrong does not crash. It shows a diff that is quietly wrong, or takes away the
+ * user's ability to edit in it — both easy to ship and hard to notice, which is why each one is
+ * pinned by a test here.
+ */
+const diffViewMutations = [
+  {
+    what: 'a proposed change compares against a stale copy instead of the live file',
+    edits: [
+      {
+        find: `    left: change.before === null ? text('') : file(change.abs),`,
+        replace: `    left: text(change.before ?? ''),`,
+      },
+    ],
+    expect: 'compares the live file against the proposed text',
+  },
+  {
+    what: 'a proposed new file points at a path that does not exist yet',
+    edits: [{ find: `    left: change.before === null ? text('') : file(change.abs),`, replace: `    left: file(change.abs),` }],
+    expect: 'shows an empty left side for a file that does not exist yet',
+  },
+  {
+    what: 'a finished call shows the live file, so the diff drifts as it is edited',
+    edits: [{ find: `    left: text(change.before ?? ''),\n    right: text(change.after),`, replace: `    left: file(change.abs),\n    right: text(change.after),` }],
+    expect: 'compares two snapshots, so a later edit cannot change what it shows',
+  },
+  {
+    what: 'the chat diff is read-only, so edits made in it go nowhere',
+    edits: [{ find: `    right: exists ? file(abs) : text(''),`, replace: `    right: text(''),` }],
+    expect: 'puts the live file on the right, so the user can edit in the diff',
+  },
+  {
+    what: 'the pre-chat content is read from the file, which no longer holds it',
+    edits: [{ find: `    left: text(original ?? ''),\n    right: exists ? file(abs) : text(''),`, replace: `    left: file(abs),\n    right: exists ? file(abs) : text(''),` }],
+    expect: 'keeps the pre-chat content as a snapshot',
+  },
+  {
+    what: 'a file emptied by the chat is reported as created by it',
+    edits: [
+      {
+        find: `  const what = original === null ? 'created in this chat'`,
+        replace: `  const what = !original ? 'created in this chat'`,
+      },
+    ],
+    expect: 'distinguishes a file the chat created from one it emptied',
+  },
+];
+
 const suites = [
   { target: 'packages/core/session/RunQueue.ts', tests: 'test/runQueue.test.ts', mutations: runQueueMutations },
   { target: 'packages/core/safety/autoApproval.ts', tests: 'test/autoApproval.test.ts', mutations: autoApprovalMutations },
   { target: 'packages/core/safety/approvalLedger.ts', tests: 'test/approvalLedger.test.ts', mutations: approvalLedgerMutations },
   { target: 'packages/core/mcp/addServerFlow.ts', tests: 'test/addServerFlow.test.ts', mutations: addServerFlowMutations },
+  { target: 'packages/core/diff/diffView.ts', tests: 'test/diffView.test.ts', mutations: diffViewMutations },
 ];
 
 let total = 0;

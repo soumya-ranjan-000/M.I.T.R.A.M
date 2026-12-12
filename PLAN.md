@@ -293,7 +293,13 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   The host kept `promptMcpKey`, which "Set API key" still uses, and its post-add work: trust, refresh, the OAuth sign-in. `System` and `Editor` still have no VS Code implementation; they follow in a later step.
 
-- [ ] **10.18** Diff **data** (before/after from `tool.propose`, `ChangeLog`, `chatChanges`) to core; rendering stays in the host.
+- [x] **10.18** Diff **data** (before/after from `tool.propose`, `ChangeLog`, `chatChanges`) to core; rendering stays in the host. **Completes Phase 10C.**
+  - `core/diff/diffView.ts` — three pure builders deciding what each diff compares and what to call it. 17 tests, six rules mutation-checked.
+  - `createEditorPort()` in `src/ports/vscodePorts.ts` — snapshots become documents served by `ProposalContentProvider`, a live side stays the real file. No `vscode.diff` call is left in `ChatViewProvider`.
+
+  `EditorPort.showDiff` had to change shape first. As specified in 10B it took `(title, before, after, path)` — two plain strings, which cannot say "this side is the live file". The chat diff deliberately puts the real file on the right so edits made inside it stick, and shipping the specified signature would have quietly turned that into a read-only pair of snapshots. It now takes a `DiffView`, whose sides are `text` or `file`.
+
+  `EditorPort` still only has `showDiff` implemented. Its other four methods remain plain host code: `toActiveContext`, `openTabPaths`, `openFile` and `insertCode` — the last named differently from the `insertAtCursor` the port declares. `SystemPort` still has no implementation at all.
 
 **Phase 10D: UI transport + theme**
 

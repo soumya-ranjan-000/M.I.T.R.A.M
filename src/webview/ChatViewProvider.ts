@@ -23,7 +23,7 @@ import { CommandRuleStore } from '@mitram/core/storage/commandRules';
 import { SecretStore } from '@mitram/core/storage/secrets';
 import { Session, SessionStore, titleFrom } from '@mitram/core/storage/sessions';
 import { readSettings } from '@mitram/core/storage/settings';
-import type { ActiveEditorContext, ConfigPort } from '@mitram/core/ports';
+import type { ActiveEditorContext, ConfigPort, EditorPort } from '@mitram/core/ports';
 import { Checkpoint, withCheckpoint } from '@mitram/core/safety/checkpoints';
 import { ChatChangeStore } from '@mitram/core/safety/chatChanges';
 import {
@@ -76,7 +76,8 @@ import { resolveProvider } from '@mitram/core/agent/resolveProvider';
 import { createAutoApproval } from '@mitram/core/safety/autoApproval';
 import { ApprovalLedger } from '@mitram/core/safety/approvalLedger';
 import { addMcpServer as addMcpServerFlow } from '@mitram/core/mcp/addServerFlow';
-import { createPromptsPort } from '../ports/vscodePorts';
+import { chatChangeView, loggedChangeView, proposedChangeView } from '@mitram/core/diff/diffView';
+import { createEditorPort, createPromptsPort } from '../ports/vscodePorts';
 
 const SLOT_NOTE = 'Waiting for another chat to finish…';
 /** How often the list of chats working out of sight is refreshed while they work. */
@@ -85,8 +86,6 @@ const TASKS_THROTTLE_MS = 500;
 const MODEL_KEY = 'mitram.model';
 /** Steps one sub-agent may take: enough for a focused task, short of the main agent's budget. */
 const SUBAGENT_MAX_STEPS = 40;
-/** Marks a diff URI whose text comes from the change log rather than from a stored proposal. */
-const CHANGE_QUERY = 'change:';
 /** How often the terminals panel gets a watched process's new output. */
 const PROCESS_FLUSH_MS = 200;
 /** How long the changed-files panel waits after an edit before reading the files again. */
@@ -115,6 +114,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly approvals: ApprovalLedger;
   /** Questions asked in the editor's own UI, never in the webview. */
   private readonly prompts = createPromptsPort();
+  /** The editor itself. Assigned in the constructor: it needs `proposals`, a constructor parameter. */
+  private readonly editor: EditorPort;
   /** Runs working at once across chats; more wait their turn. */
   private readonly runSlots = new Slots(() => readSettings(this.config).maxConcurrentRuns);
   private tasksTimer?: NodeJS.Timeout;
@@ -188,6 +189,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       resolvePending: (chat, decision) => this.resolvePending(chat, decision),
       onSteering: (chat) => this.postSteering(chat),
     });
+    this.editor = createEditorPort(this.proposals);
     this.approvals = new ApprovalLedger({
       onSettle: (id) => {
         this.proposals.clear(id);
@@ -204,11 +206,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         // A restart starts the output afresh.
         if (event.type === 'start' && event.info.id === this.watchedProcess) this.watchProcess(event.info.id);
       }
-    });
-    this.proposals.setResolver((uri) => {
-      const m = new RegExp(`^${CHANGE_QUERY}(before|after):(.+)$`).exec(uri.query);
-      const change = m ? this.changes.get(m[2]).find((c) => `/${c.path}` === uri.path) : undefined;
-      return change ? (m![1] === 'before' ? (change.before ?? '') : change.after) : undefined;
     });
     subscriptions.push(
       { dispose: () => this.retriever.dispose() },
@@ -1316,12 +1313,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         signal: new AbortController().signal,
         files: createVscodeFilePort(),
       });
-      const left =
-        change.before === null
-          ? this.proposals.set(id, change.path, 'empty', '')
-          : vscode.Uri.file(change.abs);
-      const right = this.proposals.set(id, change.path, 'proposed', change.after);
-      await vscode.commands.executeCommand('vscode.diff', left, right, `${change.path} (proposed change)`);
+      await this.editor.showDiff!(proposedChangeView(change, id));
     } catch (error) {
       void vscode.window.showWarningMessage(`M.I.T.R.A.M: Can't preview this change: ${(error as Error).message}`);
     }
@@ -1460,12 +1452,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       void vscode.window.showInformationMessage(`M.I.T.R.A.M: ${rel} was too large to keep its earlier version, so there is no diff.`);
       return;
     }
-    const key = `chat-${this.session.id}`;
-    const left = this.proposals.set(key, rel, 'original', original ?? '');
-    const exists = fs.existsSync(abs);
-    const right = exists ? vscode.Uri.file(abs) : this.proposals.set(key, rel, 'deleted', '');
-    const what = original === null ? 'created in this chat' : exists ? 'changes in this chat' : 'deleted in this chat';
-    await vscode.commands.executeCommand('vscode.diff', left, right, `${rel} (${what})`);
+    await this.editor.showDiff!(
+      chatChangeView({ path: rel, abs, original, exists: fs.existsSync(abs), chatId: this.session.id }),
+    );
   }
 
   /**
@@ -1650,12 +1639,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       );
       return;
     }
-    const side = (which: 'before' | 'after') =>
-      vscode.Uri.from({ scheme: ProposalContentProvider.scheme, path: `/${change.path}`, query: `${CHANGE_QUERY}${which}:${id}` });
-    const left = side('before');
-    const right = side('after');
-    const title = `${change.path} (${change.before === null ? 'new file' : 'changed by M.I.T.R.A.M'})`;
-    await vscode.commands.executeCommand('vscode.diff', left, right, title);
+    await this.editor.showDiff!(loggedChangeView(change, id));
   }
 
   private postCheckpoint(): void {
