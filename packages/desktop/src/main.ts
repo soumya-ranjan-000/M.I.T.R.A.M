@@ -102,7 +102,7 @@ function handleMessage(event: IpcMainEvent, message: WebviewToHost): void {
       reply({ type: 'capabilities', capabilities: {} });
       reply({
         type: 'error',
-        text: 'This window is a shell: the agent is not wired up yet. See packages/desktop/README.md.',
+        message: 'This window is a shell: the agent is not wired up yet. See packages/desktop/README.md.',
       });
       return;
 

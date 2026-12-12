@@ -409,7 +409,8 @@
   },
   "workspaces": [
     "packages/core",
-    "packages/ui"
+    "packages/ui",
+    "packages/desktop"
   ],
   "scripts": {
     "build:ext": "node esbuild.js",
