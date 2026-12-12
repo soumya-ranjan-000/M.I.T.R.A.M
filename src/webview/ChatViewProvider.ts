@@ -75,6 +75,7 @@ import { ChatSessions } from '@mitram/core/session/ChatSessions';
 import { RunQueue } from '@mitram/core/session/RunQueue';
 import { resolveProvider } from '@mitram/core/agent/resolveProvider';
 import { createAutoApproval } from '@mitram/core/safety/autoApproval';
+import { ApprovalLedger } from '@mitram/core/safety/approvalLedger';
 
 const SLOT_NOTE = 'Waiting for another chat to finish…';
 /** How often the list of chats working out of sight is refreshed while they work. */
@@ -109,6 +110,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly sessions: ChatSessions;
   /** The order runs happen in within a chat, and where a message sent mid-run goes. */
   private readonly queue: RunQueue;
+  /** The tool calls waiting for the user's answer, per chat. */
+  private readonly approvals: ApprovalLedger;
   /** Runs working at once across chats; more wait their turn. */
   private readonly runSlots = new Slots(() => readSettings(this.config).maxConcurrentRuns);
   private tasksTimer?: NodeJS.Timeout;
@@ -181,6 +184,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       chatRun: (session) => this.chatRun(session),
       resolvePending: (chat, decision) => this.resolvePending(chat, decision),
       onSteering: (chat) => this.postSteering(chat),
+    });
+    this.approvals = new ApprovalLedger({
+      onSettle: (id) => {
+        this.proposals.clear(id);
+        this.postTasks();
+      },
+      rememberRule: (rule) => void this.allowCommandRule(rule),
     });
     this.lastEditor = pickEditor(vscode.window.activeTextEditor);
     this.processes.onEvent((event) => {
@@ -560,8 +570,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private resolvePending(chat: ChatRun, decision: ApprovalDecision): void {
-    for (const resolve of chat.pendingApprovals.values()) resolve(decision);
-    chat.pendingApprovals.clear();
+    this.approvals.answerAll(chat, decision);
   }
 
   private async handle(message: WebviewToHost): Promise<void> {
@@ -598,9 +607,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       }
       case 'approval': {
-        const pending = this.runs.get(this.session.id)?.pendingApprovals;
-        pending?.get(message.id)?.(message.decision);
-        pending?.delete(message.id);
+        const chat = this.runs.get(this.session.id);
+        // Answering something that is no longer waiting is a no-op, so a double click or a
+        // stale message from the UI cannot run the tool twice.
+        if (chat) this.approvals.answer(chat, message.id, message.decision);
         break;
       }
       case 'openSettings':
@@ -1217,8 +1227,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         chat.queuedForSlot = false;
         chat.touched.clear();
         // Only this run's prompts: a newer run that already started may be waiting on its own.
-        chat.pendingApprovals.clear();
-        chat.pendingTools.clear();
+        this.approvals.forget(chat);
         if (chat.ended && session !== this.session) chat.unread = true;
       }
       // Still set only if a newer run of this chat has taken over.
@@ -1349,32 +1358,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const body = session === this.session ? request.summary : `${session.title}: ${request.summary}`;
     void this.notifier.notify('approval', 'M.I.T.R.A.M needs your approval', body, 0, this.notifyChat(session));
     this.postTasks();
-    const settle = () => {
-      chat.pendingTools.delete(id);
-      this.proposals.clear(id);
-      this.postTasks();
-    };
-    return new Promise<ApprovalDecision>((resolve) => {
-      chat.pendingApprovals.set(id, (decision) => {
-        if (decision === 'always') {
-          // A command is remembered as a rule for this workspace, never as "every command".
-          if (rule) void this.allowCommandRule(rule);
-          else if (name !== 'run_command') chat.alwaysAllowed.add(name);
-        }
-        settle();
-        resolve(decision);
-      });
-      signal.addEventListener(
-        'abort',
-        () => {
-          if (chat.pendingApprovals.delete(id)) {
-            settle();
-            resolve('reject');
-          }
-        },
-        { once: true },
-      );
-    });
+    return this.approvals.wait({ chat, id, toolName: name, rule, signal });
   }
 
   /** The title of another chat whose run in progress has written the file this edit would change. */

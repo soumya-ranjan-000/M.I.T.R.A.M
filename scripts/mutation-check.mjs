@@ -139,9 +139,67 @@ const autoApprovalMutations = [
   },
 ];
 
+/**
+ * A run is blocked while a tool call waits for an answer, so each of these breaks one of the
+ * rules that keep it from settling twice or not at all.
+ */
+const approvalLedgerMutations = [
+  {
+    what: 'the waiter is called before it is removed, so it stays answerable',
+    edits: [
+      {
+        find: `    chat.pendingApprovals.delete(id);\n    waiter(decision);`,
+        replace: `    waiter(decision);\n    chat.pendingApprovals.delete(id);`,
+      },
+    ],
+    expect: 'removes the waiter before calling it',
+  },
+  {
+    what: 'a second answer is accepted, so the tool could run twice',
+    edits: [
+      {
+        find: `    const waiter = chat.pendingApprovals.get(id);\n    if (!waiter) return false;`,
+        replace: `    const waiter = chat.pendingApprovals.get(id);\n    if (!waiter) return true;`,
+      },
+    ],
+    expect: 'ignores a second answer, so a double click cannot run the tool twice',
+  },
+  {
+    what: 'aborting overwrites an answer that already arrived',
+    edits: [
+      {
+        find: `          if (chat.pendingApprovals.delete(id)) {\n            settle();\n            resolve('reject');\n          }`,
+        replace: `          chat.pendingApprovals.delete(id);\n          settle();\n          resolve('reject');`,
+      },
+    ],
+    expect: 'keeps the answer that arrived before the stop',
+  },
+  {
+    what: '"always" on a command allows every later command',
+    edits: [
+      {
+        find: `          else if (toolName !== 'run_command') chat.alwaysAllowed.add(toolName);`,
+        replace: `          else chat.alwaysAllowed.add(toolName);`,
+      },
+    ],
+    expect: 'never allows run_command for the chat even when there is no rule to save',
+  },
+  {
+    what: 'a request on an already-aborted run waits for an answer that cannot come',
+    edits: [
+      {
+        find: `      if (signal.aborted) {\n        settle();\n        resolve('reject');\n        return;\n      }`,
+        replace: ``,
+      },
+    ],
+    expect: 'settles a request only once even if the signal was already aborted',
+  },
+];
+
 const suites = [
   { target: 'packages/core/session/RunQueue.ts', tests: 'test/runQueue.test.ts', mutations: runQueueMutations },
   { target: 'packages/core/safety/autoApproval.ts', tests: 'test/autoApproval.test.ts', mutations: autoApprovalMutations },
+  { target: 'packages/core/safety/approvalLedger.ts', tests: 'test/approvalLedger.test.ts', mutations: approvalLedgerMutations },
 ];
 
 let total = 0;

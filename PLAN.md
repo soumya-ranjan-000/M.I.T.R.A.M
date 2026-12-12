@@ -278,7 +278,13 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   The rest of `run()` — registry and MCP assembly, retrieval, the system prompt, the checkpoint, the subagent runner, error and pause handling — stays in the host until 10.16 and 10.17 have thinned it further.
 
-- [ ] **10.16** Approvals, command rules, checkpoints/undo, whole-chat changes, process panel state, task list, model selection, attachments, `@`-mention search (`workspace.findFiles` → the existing `walkFiles`).
+- [~] **10.16** Approvals and the rest. **Partly done.** Only the approvals part moved:
+  - `core/safety/approvalLedger.ts` — the tool calls waiting for the user's answer. A run is blocked while a call waits, so every request must settle **exactly once** and nothing may be left waiting for ever: a second answer (a double click, a stale message from the UI) is ignored, the waiter is removed before it is called, and stopping a run answers everything it was waiting on. 18 tests, five rules mutation-checked.
+
+  Checkpoints and whole-chat revert turned out to need **no work at all** — `core/safety/checkpoints.ts` and `core/safety/chatChanges.ts` were already in core, and the host only holds a `Map` and calls them. Stop and continue are thin glue over the run queue and the abort controller, with nothing host-free left to lift.
+
+  Still in the host, for a later step: command-rule storage, the background-process panel state, the task list, model-selection state, attachment assembly, and `@`-mention search (`workspace.findFiles` → the existing `walkFiles`).
+
 - [ ] **10.17** The MCP add-server **flow** as a step machine over `PromptsPort`; the questions stay native in both hosts so an API key never reaches the renderer.
 - [ ] **10.18** Diff **data** (before/after from `tool.propose`, `ChangeLog`, `chatChanges`) to core; rendering stays in the host.
 
