@@ -163,6 +163,57 @@ recents list has nowhere to live without `KeyValuePort`, and "storage keyed by t
 path" _is_ `PathsPort` — which is why the plan's order of 10.24 before 10.25 could not be
 followed as written.
 
+## One window per project
+
+**Open Folder…** (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>O</kbd>) opens a native
+`dialog.showOpenDialog`, and each project gets its own `BrowserWindow` with its own `PathsPort`.
+A native dialog means no new protocol message and no UI to build: there is no host-to-renderer
+message for "choose a folder", so the alternative would have committed the protocol to something
+the VS Code host will never use.
+
+`projects.ts` holds the logic and imports no `electron` — `exists` is a parameter rather than a
+call to `fs` — so the list is unit-tested rather than asserted about in source text.
+
+Identity is `projectKey` everywhere, never the path string. That is what makes "already open"
+and "already in the list" mean the same thing a user means: a symlinked checkout, a trailing
+slash, and two spellings of one Windows path are all one project, so clicking a recent that is
+already on screen focuses that window instead of opening a second view of the same history.
+
+`readRecents` treats anything unexpected in storage as absent. This guards more than it looks:
+`Menu.buildFromTemplate` throws on a bad label, and an exception inside `installMenu()` would
+leave the app with **no menu at all** — which on Linux and Windows also means no clipboard
+accelerators. A hand-edited JSON file must not be able to cost you <kbd>Ctrl</kbd>+<kbd>V</kbd>.
+The menu is rebuilt rather than updated whenever the list changes, because an Electron menu is a
+static structure once `setApplicationMenu` has taken it. **Open Recent** is disabled rather than
+hidden when empty: a menu that is a different shape on a first run than on every run after looks
+broken, where a greyed item explains itself.
+
+Window titles are disambiguated against what is open _now_, not against the recents list — a
+window should not grow a longer name because of something closed last week — and every window is
+retitled when one opens or closes, since opening `~/side/api` is what makes an existing `api`
+ambiguous.
+
+### Three bugs that only a running window showed
+
+None of these came from reading the code.
+
+**The title did not stick.** The renderer ships `<title>M.I.T.R.A.M</title>`, and a page title
+replaces the window title the moment the document loads, so `setTitle` was silently undone a few
+milliseconds later and every window came up named after the app. Fixed by preventing
+`page-title-updated`.
+
+**Two windows were called the same thing.** `~/work/api` and `~/side/api` both titled
+`api — M.I.T.R.A.M`, which undoes the point of a window per project. The menu labels already
+avoided this; the titles did not.
+
+**And a crash the probe hid.** The `closed` handler read `window.webContents.id` to clean up its
+map entry — but by then the WebContents is destroyed, and `window.webContents` is a getter that
+_throws_ rather than returning undefined, so closing a second window killed the main process.
+The probe did not catch it because it piped stderr to `/dev/null` and grepped for its own output:
+it printed plausible JSON while an uncaught-exception dialog sat on screen. **Never discard
+stderr when probing, and always assert the exit code.** The id is captured before the handler
+now; a number outlives the object it came from.
+
 ## Two ways to check a running window, one of which lies
 
 `scripts/inspect-window.mjs` attaches over CDP and reports what the page renders. It reads the

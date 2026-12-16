@@ -408,7 +408,18 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   **Three of the eight mutations survived, and all three were the tests' fault rather than the code's.** The escape test fed `join(dir, '..')` to `projectKey`, but `join` collapses `..` before the function is ever called, so it asserted that a normal folder name looks normal; sanitising turned out to guard something narrower and real — a name like `v2:final` is legal on Linux and impossible on Windows. The concurrency test ran `Promise.all([set, set, set])`, and every `set` completes synchronously before any write begins, so the last snapshot was whole with or without the queue; catching it needed an injected writer that a test can hold open. And the Windows case rule was dead code on the machine running the suite, so the platform became a parameter. 23 tests, **86/86** mutations. Suite at **1,343 in 70 files**.
 
-- [ ] **10.24** Project picker: open a folder, recents, one window per project; storage keyed by the folder's real path so two projects never share history. `PathsPort` and `KeyValuePort` are built — this is the window and the picking.
+- [x] **10.24** Project picker: **Open Folder…** opens a native dialog, and each project gets its own window.
+
+  **A native dialog, chosen over a picker in the UI.** There is no host-to-renderer message for "choose a folder", so building it inside the window would have meant new protocol messages and a React surface the VS Code host will never use. `dialog.showOpenDialog` needs neither.
+
+  **Identity is `projectKey`, never the path string** — for the recents list and for "is this already open". That is what makes both mean what a user means: a symlinked checkout, a trailing slash and two spellings of one Windows path are one project, so clicking a recent already on screen focuses that window rather than opening a second view of the same history.
+
+  **`readRecents` guards more than a list.** `Menu.buildFromTemplate` throws on a bad label, and an exception inside `installMenu()` would leave the app with _no menu_ — which on Linux and Windows also means no clipboard accelerators. A hand-edited JSON file must not be able to cost you <kbd>Ctrl</kbd>+<kbd>V</kbd>. The menu is rebuilt whenever the list changes, since an Electron menu is static once set, and **Open Recent** is disabled rather than hidden when empty.
+
+  **Three bugs, none of them found by reading the code.** A probe of a real launch showed the renderer's `<title>` silently overriding `setTitle`, so every window came up named after the app; and `~/work/api` and `~/side/api` both titled `api`, which undoes the point of a window per project. The third was a crash — the `closed` handler read `window.webContents.id`, a getter that _throws_ once destroyed, killing the main process when a second window closed.
+
+  **The probe hid that crash, and the user caught it.** It piped stderr to `/dev/null` and grepped for its own output, so it printed plausible JSON while an uncaught-exception dialog sat on screen. Never discard stderr when probing; assert the exit code. The rerun passes on every point with exit 0, and the regression test was proven by putting the crash back. `projects.ts` imports no `electron` and takes `exists` as a parameter, so it is unit-tested rather than parsed: 26 tests, 8 new mutations all caught first time, **94/94**. Suite at **1,369 in 71 files**.
+
 - [ ] **10.25** Node implementations of all eight ports; `NodeFilePort` reused as-is.
 - [ ] **10.26** IPC bridge for `HostToWebview`/`WebviewToHost`, validated with the existing `isWebviewToHost`.
 - [ ] **10.27** Replacements for editor-only features: an in-app diff panel, xterm.js over the same `ProcessManager` events, `shell.openPath` for "open file", no `insertAtCursor`.

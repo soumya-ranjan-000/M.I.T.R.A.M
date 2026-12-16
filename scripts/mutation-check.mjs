@@ -603,6 +603,78 @@ const desktopStorageMutations = [
   },
 ];
 
+/*
+ * The recently-opened projects list. No `electron` import, and `exists` is a parameter rather
+ * than a call to `fs`, so the whole module is reachable from a test.
+ *
+ * The first entry is not about the list at all. `readRecents` guards a file a user can edit by
+ * hand, and `Menu.buildFromTemplate` throws on a bad label — an exception inside `installMenu()`
+ * would leave the app with no menu, which on Linux and Windows also means no clipboard
+ * accelerators. Junk in that file has to stay junk in that file.
+ */
+const desktopProjectsMutations = [
+  {
+    what: 'entries from storage are trusted, so junk reaches the menu builder',
+    edits: [
+      {
+        find: `  return raw.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);`,
+        replace: `  return raw as string[];`,
+      },
+    ],
+    expect: 'keeps the usable entries and drops the rest',
+  },
+  {
+    what: 'a value that is not an array at all is handed back as the list',
+    edits: [{ find: `  if (!Array.isArray(raw)) return [];`, replace: `  if (!Array.isArray(raw)) return [raw as string];` }],
+    expect: 'survives a file someone edited by hand',
+  },
+  {
+    what: 'recents are deduplicated by string, so one folder can be listed twice',
+    edits: [
+      {
+        find: `  const rest = list.filter((entry) => projectKey(entry, platform) !== key);`,
+        replace: `  const rest = list.filter((entry) => entry !== projectRoot);`,
+      },
+    ],
+    expect: 'recognises the same folder written differently',
+  },
+  {
+    what: 'the list is unbounded, so the menu grows without limit',
+    edits: [{ find: `  return [projectRoot, ...rest].slice(0, max);`, replace: `  return [projectRoot, ...rest];` }],
+    expect: 'stays a menu rather than growing into a list',
+  },
+  {
+    what: 'the newest project is appended, so Open Recent is oldest-first',
+    edits: [{ find: `  return [projectRoot, ...rest].slice(0, max);`, replace: `  return [...rest, projectRoot].slice(0, max);` }],
+    expect: 'puts the newest first',
+  },
+  {
+    what: 'deleted folders stay in the list, so a menu item opens an empty window',
+    edits: [{ find: `  return list.filter((entry) => exists(entry));`, replace: `  return [...list];` }],
+    expect: 'drops an entry whose folder was deleted',
+  },
+  {
+    what: 'labels are always the bare folder name, so two projects get identical menu items',
+    edits: [
+      {
+        find: `    if ((counts.get(base) ?? 0) < 2) return base || list[index];`,
+        replace: `    if (true) return base || list[index];`,
+      },
+    ],
+    expect: 'adds the parent only where two projects share a name',
+  },
+  {
+    what: 'every label carries its parent, which is noise when the name is already unique',
+    edits: [
+      {
+        find: `    if ((counts.get(base) ?? 0) < 2) return base || list[index];`,
+        replace: `    if (false) return base || list[index];`,
+      },
+    ],
+    expect: 'shows just the folder name when that is unambiguous',
+  },
+];
+
 const chatStateMutations = [
   {
     what: 'capabilities are merged, so one granted can never be withdrawn',
@@ -855,6 +927,14 @@ const suites = [
     tests: 'test/desktopStorage.test.ts',
     typecheck: 'packages/desktop/tsconfig.json',
     mutations: desktopStorageMutations,
+  },
+  {
+    // The recents list. Reachable for the same reason as its neighbours: no `electron` import,
+    // and the one filesystem call it needs is passed in.
+    target: 'packages/desktop/src/projects.ts',
+    tests: 'test/desktopProjects.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopProjectsMutations,
   },
 ];
 

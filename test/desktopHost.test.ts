@@ -89,6 +89,49 @@ describe('deleting a file', () => {
   });
 });
 
+describe('which project a window says it is showing', () => {
+  it('stops the page title replacing the window title', () => {
+    /*
+     * A regression found by probing a real launch, not by reading this file. The renderer ships
+     * `<title>M.I.T.R.A.M</title>`, and a page title replaces the window title the moment the
+     * document loads — so `setTitle` was silently undone a few milliseconds later and every
+     * window came up named after the app, whatever project it held. With one window per project
+     * that makes the taskbar a row of identical entries.
+     */
+    expect(main).toContain('page-title-updated');
+    expect(main).toMatch(/page-title-updated[^)]*\)\s*=>\s*event\.preventDefault\(\)/);
+  });
+
+  it('names the window after the project it holds', () => {
+    // The naming itself is `windowTitle`, tested properly in test/desktopProjects.test.ts. What
+    // this file can check is that `main.ts` actually calls it rather than building a title of
+    // its own — which it did until a probe showed two windows both called `api`.
+    expect(main).toMatch(/setTitle\(windowTitle\(/);
+  });
+
+  it('renames every window when one opens or closes', () => {
+    // A title depends on what else is open: `~/side/api` is what makes an existing `api` window
+    // ambiguous, so the window that changed is not the only one whose name is now wrong.
+    expect(main).toContain('retitleWindows');
+    expect(main).toMatch(/'closed'[\s\S]{0,400}retitleWindows\(\)/);
+  });
+
+  it('does not touch a destroyed WebContents while cleaning up', () => {
+    /*
+     * A crash, not a cosmetic bug, and the user found it rather than my probe.
+     *
+     * The `closed` handler read `window.webContents.id` to delete its map entry. By then the
+     * WebContents is gone, and `window.webContents` is a getter that *throws*
+     * `Object has been destroyed` rather than returning undefined — so closing a second window
+     * took down the main process with an uncaught exception. The id is captured before the
+     * handler instead; a number outlives the object it came from.
+     */
+    const closed = main.match(/window\.on\('closed'[\s\S]*?\n {2}\}\);/)?.[0] ?? '';
+    expect(closed, "main.ts should have a 'closed' handler").not.toBe('');
+    expect(closed).not.toContain('window.webContents');
+  });
+});
+
 describe('the capabilities the desktop host claims', () => {
   /** What `main.ts` sends to the renderer. */
   function claimed(): Record<string, boolean> {
@@ -158,7 +201,19 @@ describe('the View diff button', () => {
 
 describe('the application menu', () => {
   const build = (over: Partial<Parameters<typeof buildMenuTemplate>[0]> = {}) =>
-    buildMenuTemplate({ isMac: false, showDevTools: false, appName: 'M.I.T.R.A.M', onOpenReadme: () => {}, ...over });
+    buildMenuTemplate({
+      isMac: false,
+      showDevTools: false,
+      appName: 'M.I.T.R.A.M',
+      onOpenReadme: () => {},
+      // The project-picker half of the template. Its own behaviour is checked in
+      // test/desktopProjects.test.ts; here it only has to be present, so these tests keep
+      // answering the question they were written for.
+      onOpenFolder: () => {},
+      recents: [],
+      onOpenRecent: () => {},
+      ...over,
+    });
 
   /** Every `role` in the template, however deeply nested. */
   function roles(template: unknown[]): string[] {

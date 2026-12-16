@@ -31,9 +31,27 @@ interface MenuOptions {
   showDevTools: boolean;
   appName: string;
   onOpenReadme: () => void;
+  /** Opens the folder picker. */
+  onOpenFolder: () => void;
+  /**
+   * The recently-opened projects, most recent first, already labelled.
+   *
+   * Labels come from `recentLabels` rather than being derived here, because telling `~/work/api`
+   * from `~/side/api` needs the whole list, not one entry at a time.
+   */
+  recents: readonly { label: string; path: string }[];
+  onOpenRecent: (projectRoot: string) => void;
 }
 
-export function buildMenuTemplate({ isMac, showDevTools, appName, onOpenReadme }: MenuOptions): MenuItemConstructorOptions[] {
+export function buildMenuTemplate({
+  isMac,
+  showDevTools,
+  appName,
+  onOpenReadme,
+  onOpenFolder,
+  recents,
+  onOpenRecent,
+}: MenuOptions): MenuItemConstructorOptions[] {
   const viewItems: MenuItemConstructorOptions[] = [
     { role: 'resetZoom' },
     { role: 'zoomIn' },
@@ -53,6 +71,16 @@ export function buildMenuTemplate({ isMac, showDevTools, appName, onOpenReadme }
     {
       label: '&File',
       submenu: [
+        { label: 'Open Folder…', accelerator: 'CmdOrCtrl+O', click: onOpenFolder },
+        {
+          label: 'Open Recent',
+          // Disabled rather than hidden when empty: an item that appears only sometimes makes the
+          // menu a different shape on a first run than on every run after, and a greyed entry
+          // explains itself ("nothing here yet") where a missing one looks like a bug.
+          enabled: recents.length > 0,
+          submenu: recents.map(({ label, path }) => ({ label, click: () => onOpenRecent(path) })),
+        },
+        { type: 'separator' },
         // No "New chat" item. `newChat` is a message the renderer sends *to* the host, and there
         // is no host-to-renderer equivalent — so an item here would have nothing to send. This
         // window has no session storage either, so it would be a menu entry promising something
