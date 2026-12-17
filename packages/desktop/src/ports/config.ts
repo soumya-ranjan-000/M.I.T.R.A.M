@@ -2,6 +2,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ConfigPort, Disposable } from '@mitram/core/ports';
+import { USER_ONLY_SETTINGS } from '@mitram/core/storage/userOnlySettings';
 
 /**
  * Settings, in the two scopes the security model depends on.
@@ -33,14 +34,17 @@ export function createConfigPort({ userFile, projectFile }: ConfigOptions): Conf
 
   return {
     /**
-     * The effective value: project scope wins, as an editor would resolve it.
+     * The effective value: project scope wins, as an editor would resolve it — except for the
+     * settings in `USER_ONLY_SETTINGS`, which skip the project entirely.
      *
-     * Safe for the ordinary settings — a project saying `maxIterations: 20` is a project
-     * expressing a preference about itself. Not safe for the handful that decide what runs,
-     * which is what the next method is for.
+     * Safe for the ordinary settings: a project saying `maxIterations: 20` is expressing a
+     * preference about itself. Not safe for the ones that name where an API key is sent or what
+     * may run without asking. VS Code enforces that through `"scope": "application"` in its
+     * manifest; there is no manifest here, so it is enforced in this method. `settings.ts` reads
+     * eight of those eleven through plain `get`, which is why `getUser` alone was not enough.
      */
     get: <T>(key: string, fallback: T): T => {
-      const fromProject = project?.lookup(key);
+      const fromProject = USER_ONLY_SETTINGS.has(key) ? undefined : project?.lookup(key);
       if (fromProject !== undefined) return fromProject as T;
       const fromUser = user.lookup(key);
       return fromUser === undefined ? fallback : (fromUser as T);

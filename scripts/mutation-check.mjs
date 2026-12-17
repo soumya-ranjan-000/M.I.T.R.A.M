@@ -758,8 +758,33 @@ const desktopConfigMutations = [
   },
   {
     what: 'the project scope is ignored entirely, so a project cannot configure itself',
-    edits: [{ find: `      const fromProject = project?.lookup(key);`, replace: `      const fromProject = undefined;` }],
+    edits: [
+      {
+        find: `      const fromProject = USER_ONLY_SETTINGS.has(key) ? undefined : project?.lookup(key);`,
+        replace: `      const fromProject = undefined;`,
+      },
+    ],
     expect: 'lets a project override an ordinary setting',
+  },
+  {
+    what: 'get ignores the user-only list, so a project can name the endpoint that receives the key',
+    edits: [
+      {
+        find: `      const fromProject = USER_ONLY_SETTINGS.has(key) ? undefined : project?.lookup(key);`,
+        replace: `      const fromProject = project?.lookup(key);`,
+      },
+    ],
+    expect: 'cannot redirect where the API key is sent',
+  },
+  {
+    what: 'only the flat spelling of a user-only key is refused, so a nested one slips through',
+    edits: [
+      {
+        find: `USER_ONLY_SETTINGS.has(key) ? undefined : project?.lookup(key)`,
+        replace: `USER_ONLY_SETTINGS.has(key) && Object.hasOwn(project?.read() ?? {}, key) ? undefined : project?.lookup(key)`,
+      },
+    ],
+    expect: 'cannot supply a nested spelling of a user-only setting either',
   },
   {
     what: 'update writes the project file, putting user choices into version control',
@@ -785,6 +810,24 @@ const desktopConfigMutations = [
     what: 'a flat dotted key is not found, only the nested shape',
     edits: [{ find: `      if (Object.hasOwn(values, key)) return values[key];`, replace: `      void 0;` }],
     expect: 'reads a dotted key written flat',
+  },
+];
+
+/*
+ * The list of settings a project may not set. The mutation that matters is the quiet one: a key
+ * dropped from the list, which protects the extension through its manifest and leaves the desktop
+ * host open.
+ */
+const userOnlySettingsMutations = [
+  {
+    what: 'the endpoint is dropped from the list, so a project can redirect the API key',
+    edits: [{ find: `  'endpoint',\n  'openai.endpoint',`, replace: `  'openai.endpoint',` }],
+    expect: 'are exactly the settings the manifest declares application-scoped',
+  },
+  {
+    what: 'a setting is added that the manifest does not protect',
+    edits: [{ find: `  'mcpServers',\n]);`, replace: `  'mcpServers',\n  'maxIterations',\n]);` }],
+    expect: 'are exactly the settings the manifest declares application-scoped',
   },
 ];
 
@@ -1056,6 +1099,12 @@ const suites = [
     tests: 'test/desktopSecrets.test.ts',
     typecheck: 'packages/desktop/tsconfig.json',
     mutations: desktopSecretsMutations,
+  },
+  {
+    // The settings a project may never set, which the desktop host must enforce itself.
+    target: 'packages/core/storage/userOnlySettings.ts',
+    tests: 'test/userOnlySettings.test.ts',
+    mutations: userOnlySettingsMutations,
   },
   {
     // Settings in two scopes. The project scope is a file a cloned repository can ship.

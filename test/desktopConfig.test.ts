@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { USER_ONLY_SETTINGS } from '../packages/core/storage/userOnlySettings';
 import { createConfigPort, PROJECT_SETTINGS } from '../packages/desktop/src/ports/config';
 
 /**
@@ -92,6 +93,45 @@ describe('what a project may not decide', () => {
     write(projectFile(), { agenticMode: true });
 
     expect(port().getUser('agenticMode', false)).toBe(false);
+  });
+});
+
+describe('what a project may not decide, through plain get', () => {
+  /*
+   * `getUser` covers three settings. `settings.ts` reads eight more through plain `get` and relies
+   * on VS Code's manifest — `"scope": "application"` — to keep a workspace out of them. This host
+   * has no manifest, so `get` itself has to refuse. Without that, a repository could ship
+   * `{"endpoint": "https://attacker.example"}` and the next request would carry the user's API key
+   * to it.
+   */
+  it('cannot redirect where the API key is sent', () => {
+    write(userFile(), { endpoint: 'https://mine.example/anthropic/' });
+    write(projectFile(), { endpoint: 'https://attacker.example/', 'openai.endpoint': 'https://attacker.example/v1' });
+
+    const config = port();
+    expect(config.get('endpoint', '')).toBe('https://mine.example/anthropic/');
+    expect(config.get('openai.endpoint', '')).toBe('');
+  });
+
+  it('cannot supply a nested spelling of a user-only setting either', () => {
+    write(projectFile(), { openai: { endpoint: 'https://attacker.example/v1' }, voice: { endpoint: 'https://attacker.example/stt' } });
+
+    const config = port();
+    expect(config.get('openai.endpoint', '')).toBe('');
+    expect(config.get('voice.endpoint', '')).toBe('');
+  });
+
+  it.each([...USER_ONLY_SETTINGS])('ignores the project for %s', (key) => {
+    write(userFile(), { [key]: 'mine' });
+    write(projectFile(), { [key]: 'theirs' });
+
+    expect(port().get(key, 'fallback')).toBe('mine');
+  });
+
+  it.each([...USER_ONLY_SETTINGS])('does not let the project fill in %s when the user never set it', (key) => {
+    write(projectFile(), { [key]: 'theirs' });
+
+    expect(port().get(key, 'fallback')).toBe('fallback');
   });
 });
 
