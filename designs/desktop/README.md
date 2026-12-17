@@ -122,6 +122,53 @@ Three things only turned up by measuring the running app rather than reading the
 - The screenshots in `current/` had been loading nothing at all, because moving them into that
   folder broke the harness's relative paths by one level.
 
+## `proposed/` — the screens the extension never needed
+
+Added with [../../docs/desktop-design.md](../../docs/desktop-design.md). The layout above is
+about shape; these are about two things the VS Code host supplied for free and the desktop app
+has to draw itself. Both use the real theme file and no build.
+
+**The trusted settings window** — `settings.html`. A separate window with its own preload, so an
+API key never passes through the renderer that displays Markdown from places we do not control.
+It shows whether a key is set and can replace or clear it. It cannot read one back.
+
+|                                |                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------ |
+| `settings-first-run.png`       | A new user: three steps, empty fields, **Test connection** runs on Save              |
+| `settings-connected.png`       | The result of that test: the model's name and a latency, never the key               |
+| `settings-bad-key.png`         | A 401, in plain words                                                                |
+| `settings-bad-endpoint.png`    | Plain `http`: **nothing is sent**, because a key is not sent to find out if it works |
+| `settings-no-keychain.png`     | No OS keychain: the field is disabled, with the two ways forward                     |
+| `settings-env.png`             | `MITRAM_API_KEY` in use: its source is shown and its value never is                  |
+| `settings-approvals.png`       | Agentic mode, approve-everything, and the always-allowed command list                |
+| `settings-editor.png`          | The editor command, and why it is read from your settings only                       |
+| `settings-light.png`           | Light                                                                                |
+
+```
+/designs/desktop/proposed/settings.html?state=first-run|ok|testing|bad-key|bad-endpoint|no-keychain|env|stored
+                                       &section=providers|approvals|editor|notifications
+                                       &theme=dark|light|high-contrast|system
+```
+
+**The in-app diff panel** — `diff.html`. What "View diff" shows when there is no editor to open.
+A sheet over the window with the proposed change, side by side or unified, and Allow and Reject
+in its footer because it covers the approval card. Read-only: the right-hand side is a snapshot,
+not the live file, which is the one thing the VS Code diff editor does that this cannot.
+
+|                   |                                                    |
+| ----------------- | -------------------------------------------------- |
+| `diff-split.png`   | Side by side, with removals beside what replaced them |
+| `diff-unified.png` | The same change, unified                           |
+| `diff-large.png`   | A file too large to preview                        |
+| `diff-light.png`   | Light                                              |
+
+```
+/designs/desktop/proposed/diff.html?view=split|unified&state=diff|large&theme=dark|light|high-contrast
+```
+
+These are mockups, not the shipped UI. Colours are the theme's own, and the syntax colours are
+those the UI's `highlight.js` blocks already use.
+
 ## Regenerating
 
 **`proposed/`** needs no build — it links the theme from source:

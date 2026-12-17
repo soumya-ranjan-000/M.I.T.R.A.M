@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="../../../packages/ui/src/theme/standalone.css" />
+  <title>M.I.T.R.A.M — proposed: the trusted settings window</title>
+
+  <!--
+    A MOCKUP of the window described in docs/desktop-design.md, "Decision 2". Hand-written, using
+    the real standalone theme so every colour is one the app has.
+
+    This is a separate window from the chat window, with its own preload, because a key must not
+    pass through the renderer that displays Markdown from places we do not control. It shows the
+    state of a key and can replace or clear it. It never shows one.
+
+      ?section=providers|approvals|editor|notifications     (default: providers)
+      ?state=first-run|empty|testing|ok|bad-key|bad-endpoint|no-keychain|env|stored
+      ?theme=dark|light|high-contrast|high-contrast-light|system
+  -->
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%; margin: 0; overflow: hidden;
+      font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
+      color: var(--vscode-foreground); background: var(--vscode-sideBar-background);
+    }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+
+    /* The page stands in for the desktop behind the window. */
+    .desk {
+      height: 100%; display: grid; place-items: center;
+      background: light-dark(#d9dde3, #0c0c0c);
+    }
+
+    .os-window {
+      width: 880px; height: 740px; display: grid; grid-template-rows: 34px 1fr;
+      background: var(--vscode-editor-background);
+      border: 1px solid var(--vscode-panel-border); border-radius: 9px; overflow: hidden;
+      box-shadow: 0 18px 60px var(--vscode-widget-shadow);
+    }
+    /* A native frame, not a drawn one: the design keeps the OS title bar. Shown only so the
+       mockup reads as a window. */
+    .os-title {
+      display: flex; align-items: center; justify-content: center; position: relative;
+      background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-panel-border);
+      font-size: 12px; color: var(--vscode-descriptionForeground);
+    }
+    .os-title .dots { position: absolute; left: 12px; display: flex; gap: 7px; }
+    .os-title .dots i { width: 11px; height: 11px; border-radius: 50%; background: var(--vscode-badge-background); display: block; }
+
+    .layout { display: grid; grid-template-columns: 200px 1fr; min-height: 0; }
+
+    nav { background: var(--vscode-sideBar-background); border-right: 1px solid var(--vscode-panel-border); padding: 14px 8px; display: flex; flex-direction: column; gap: 2px; }
+    nav a {
+      display: block; padding: 7px 12px; border-radius: 5px; color: var(--vscode-foreground); text-decoration: none; font-size: 13px;
+    }
+    nav a:hover { background: var(--vscode-list-hoverBackground); }
+    nav a.on { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+    nav .spacer { flex: 1; }
+    nav .file { font-size: 12px; color: var(--vscode-textLink-foreground); padding: 7px 12px; }
+
+    main { overflow: auto; padding: 22px 30px 26px; }
+    h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+    .lede { color: var(--vscode-descriptionForeground); margin: 0 0 18px; max-width: 60ch; line-height: 1.5; }
+
+    .welcome {
+      display: flex; gap: 14px; padding: 14px 16px; margin-bottom: 18px; border-radius: 8px;
+      background: light-dark(rgba(0,95,184,.08), rgba(0,120,212,.14));
+      border: 1px solid var(--vscode-focusBorder);
+    }
+    .welcome ol { margin: 6px 0 0; padding-left: 18px; line-height: 1.7; color: var(--vscode-descriptionForeground); }
+    .welcome strong { display: block; }
+
+    .card { border: 1px solid var(--vscode-panel-border); border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; background: var(--vscode-sideBar-background); }
+    .card h2 { font-size: 13px; margin: 0 0 2px; font-weight: 600; }
+    .card .sub { color: var(--vscode-descriptionForeground); font-size: 12px; margin-bottom: 14px; }
+    .card.collapsed { display: flex; align-items: center; justify-content: space-between; }
+    .card.collapsed .sub { margin: 0; }
+
+    .field { margin-bottom: 14px; }
+    label { display: block; font-size: 12px; margin-bottom: 5px; font-weight: 600; }
+    .hint { font-size: 12px; color: var(--vscode-descriptionForeground); margin-top: 5px; line-height: 1.45; }
+    .hint code, .lede code, .note code { font-family: var(--vscode-editor-font-family); font-size: 12px; background: var(--vscode-textCodeBlock-background); padding: 1px 5px; border-radius: 3px; }
+
+    input[type=text], input[type=password] {
+      width: 100%; padding: 6px 9px; border-radius: 4px; outline: none;
+      background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border);
+    }
+    input:focus { border-color: var(--vscode-focusBorder); }
+    input:disabled { opacity: .55; cursor: not-allowed; }
+    input.bad { border-color: var(--vscode-inputValidation-errorBorder); }
+    input.mono { font-family: var(--vscode-editor-font-family); }
+
+    .keyrow { display: flex; gap: 8px; align-items: center; }
+    .keyrow input { flex: 1; }
+    .pill { font-size: 11px; padding: 2px 9px; border-radius: 10px; white-space: nowrap; border: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground); }
+    .pill.ok { color: var(--vscode-testing-iconPassed); border-color: currentColor; }
+    .pill.warn { color: var(--vscode-editorWarning-foreground); border-color: currentColor; }
+
+    .btn { padding: 6px 14px; border-radius: 4px; border: 1px solid transparent; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    .btn:hover { background: var(--vscode-button-hoverBackground); }
+    .btn.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+    .btn.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
+    .btn.link { background: none; color: var(--vscode-textLink-foreground); padding: 6px 8px; }
+    .btn:disabled { opacity: .5; cursor: default; }
+
+    .actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+
+    /* The result of Test connection. It carries the outcome and the model's name, never the key. */
+    .result { margin-top: 14px; padding: 10px 13px; border-radius: 6px; display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--vscode-panel-border); }
+    .result .ic { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+    .result.ok { border-color: var(--vscode-testing-iconPassed); }
+    .result.ok .ic { color: var(--vscode-testing-iconPassed); }
+    .result.fail { border-color: var(--vscode-inputValidation-errorBorder); background: var(--vscode-inputValidation-errorBackground); }
+    .result.fail .ic { color: var(--vscode-errorForeground); }
+    .result .meta { color: var(--vscode-descriptionForeground); }
+    .spin { animation: spin 1s linear infinite; color: var(--vscode-descriptionForeground); }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .notice { padding: 10px 13px; border-radius: 6px; margin-top: 8px; font-size: 12.5px; line-height: 1.5; border: 1px solid var(--vscode-editorWarning-foreground); background: var(--vscode-inputValidation-warningBackground); }
+    .notice code { font-family: var(--vscode-editor-font-family); font-size: 12px; background: var(--vscode-textCodeBlock-background); padding: 1px 5px; border-radius: 3px; }
+
+    .foot { color: var(--vscode-descriptionForeground); font-size: 12px; margin-top: 18px; display: flex; gap: 8px; align-items: flex-start; line-height: 1.5; }
+
+    /* Approvals */
+    .toggle { display: flex; gap: 14px; justify-content: space-between; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--vscode-panel-border); }
+    .toggle:last-of-type { border-bottom: 0; }
+    .toggle h3 { font-size: 13px; margin: 0 0 3px; font-weight: 600; }
+    .toggle p { margin: 0; color: var(--vscode-descriptionForeground); font-size: 12px; max-width: 52ch; line-height: 1.5; }
+    .toggle .warn { color: var(--vscode-editorWarning-foreground); }
+    .switch { width: 34px; height: 18px; border-radius: 9px; background: var(--vscode-badge-background); position: relative; flex: none; margin-top: 2px; }
+    .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+    .switch.on { background: var(--vscode-button-background); }
+    .switch.on::after { left: 18px; }
+    .rules { list-style: none; margin: 0; padding: 0; }
+    .rules li { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--vscode-panel-border); font-family: var(--vscode-editor-font-family); font-size: 12px; }
+    .rules li:last-child { border-bottom: 0; }
+    .rules .scope { font-family: var(--vscode-font-family); color: var(--vscode-descriptionForeground); font-size: 11px; margin-left: 10px; }
+
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 9px; }
+    .chip { font-size: 12px; padding: 3px 10px; border-radius: 11px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); border: 0; font-family: var(--vscode-editor-font-family); }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+<div class="desk">
+  <div class="os-window" role="dialog" aria-label="Settings">
+    <div class="os-title"><span class="dots"><i></i><i></i><i></i></span>Settings</div>
+    <div class="layout">
+      <nav>
+        <a data-s="providers" href="?section=providers">Providers</a>
+        <a data-s="approvals" href="?section=approvals">Approvals</a>
+        <a data-s="editor" href="?section=editor">Editor</a>
+        <a data-s="notifications" href="?section=notifications">Notifications</a>
+        <span class="spacer"></span>
+        <a class="file" href="#">Open settings file…</a>
+      </nav>
+
+      <main>
+        <!-- ============ Providers ============ -->
+        <section data-section="providers">
+          <div class="welcome" id="welcome">
+            <svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" style="flex:none;color:var(--vscode-focusBorder);margin-top:2px"><circle cx="8" cy="8" r="6.5"/><path d="M8 7v4M8 5v.01"/></svg>
+            <div>
+              <strong>Connect a model to get started</strong>
+              <ol>
+                <li>Enter your endpoint and the name of your deployment.</li>
+                <li>Add your API key.</li>
+                <li>Press <b>Save</b>. The connection is tested straight away.</li>
+              </ol>
+            </div>
+          </div>
+
+          <h1>Providers</h1>
+          <p class="lede">Where requests go. M.I.T.R.A.M talks to your own endpoints with your own keys, and to nothing else.</p>
+
+          <div class="card">
+            <h2>Azure AI Foundry — Claude</h2>
+            <div class="sub">An endpoint like <code>https://&lt;resource&gt;.services.ai.azure.com/anthropic/</code></div>
+
+            <div class="field">
+              <label for="endpoint">Endpoint</label>
+              <input id="endpoint" type="text" class="mono" placeholder="https://my-resource.services.ai.azure.com/anthropic/" />
+              <div class="hint" id="endpoint-hint"></div>
+            </div>
+            <div class="field">
+              <label for="model">Model (deployment name)</label>
+              <input id="model" type="text" class="mono" placeholder="claude-opus-5-5" />
+            </div>
+            <div class="field">
+              <label for="key">API key</label>
+              <div class="keyrow">
+                <input id="key" type="password" placeholder="Paste a key" autocomplete="off" />
+                <span class="pill" id="key-pill"></span>
+                <button class="btn secondary" id="key-clear">Clear</button>
+              </div>
+              <div class="hint" id="key-hint"></div>
+              <div id="key-notice"></div>
+            </div>
+
+            <div class="actions">
+              <button class="btn" id="save">Save</button>
+              <button class="btn secondary" id="test">Test connection</button>
+            </div>
+            <div id="result"></div>
+          </div>
+
+          <div class="card collapsed">
+            <div><h2>OpenAI-compatible</h2><div class="sub">Azure OpenAI, OpenAI, or a local server. Not configured.</div></div>
+            <button class="btn secondary">Add…</button>
+          </div>
+
+          <div class="foot">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" style="flex:none;margin-top:2px"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>
+            <span id="foot-text">Keys are encrypted by your operating system's keychain. This window can replace or clear a key, and never shows one.</span>
+          </div>
+        </section>
+
+        <!-- ============ Approvals ============ -->
+        <section data-section="approvals" class="hidden">
+          <h1>Approvals</h1>
+          <p class="lede">What the agent may do without asking. By default it asks before every edit and every command.</p>
+          <div class="card">
+            <div class="toggle">
+              <div><h3>Agentic mode</h3><p>Run MCP tools without asking, except calls that look destructive. Edits and commands still ask.</p></div>
+              <span class="switch"></span>
+            </div>
+            <div class="toggle">
+              <div><h3>Approve everything</h3><p><span class="warn">Never asks before any tool call.</span> Commands you have blocked stay blocked. Applies to every project on this machine, and no project can turn it on.</p></div>
+              <span class="switch"></span>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Always-allowed commands</h2>
+            <div class="sub">Saved from <b>Always allow</b> on an approval. These apply to this project only.</div>
+            <ul class="rules">
+              <li><span>npm run lint *</span><span><span class="scope">exact prefix</span><button class="btn link">Remove</button></span></li>
+              <li><span>git status</span><span><span class="scope">exact</span><button class="btn link">Remove</button></span></li>
+              <li><span>npx vitest run test/auth.test.ts</span><span><span class="scope">exact</span><button class="btn link">Remove</button></span></li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- ============ Editor ============ -->
+        <section data-section="editor" class="hidden">
+          <h1>Editor</h1>
+          <p class="lede">What happens when you click a file name on a card.</p>
+          <div class="card">
+            <div class="field">
+              <label for="editor-command">Editor command</label>
+              <input id="editor-command" type="text" class="mono" value="code -g {path}:{line}" />
+              <div class="hint">Leave it empty to open files with your system's default app, which cannot jump to a line. <code>{path}</code> and <code>{line}</code> are filled in for you.</div>
+              <div class="chips">
+                <button class="chip">code -g {path}:{line}</button>
+                <button class="chip">subl {path}:{line}</button>
+                <button class="chip">idea --line {line} {path}</button>
+              </div>
+            </div>
+            <div class="notice">
+              This command is run on your machine, so it is read from <b>your</b> settings only. A <code>.mitram/settings.json</code> inside a project is ignored for it. It is started directly, not through a shell, so a file name containing spaces or <code>;</code> cannot run anything else.
+            </div>
+            <div class="actions" style="margin-top:14px"><button class="btn">Save</button></div>
+          </div>
+        </section>
+
+        <!-- ============ Notifications ============ -->
+        <section data-section="notifications" class="hidden">
+          <h1>Notifications</h1>
+          <p class="lede">When M.I.T.R.A.M tells you something while you are in another window.</p>
+          <div class="card">
+            <div class="toggle"><div><h3>When I'm away</h3><p>An operating-system notification for an approval, a finished run, a pause or an error, only when this window is not in front.</p></div><span class="switch on"></span></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+</div>
+
+<script>
+  const q = new URLSearchParams(location.search);
+  const $ = (id) => document.getElementById(id);
+
+  const theme = q.get('theme') ?? 'system';
+  if (theme !== 'system') document.body.className = `vscode-${theme}`;
+
+  const section = q.get('section') ?? 'providers';
+  for (const el of document.querySelectorAll('[data-section]')) el.classList.toggle('hidden', el.dataset.section !== section);
+  for (const a of document.querySelectorAll('nav a[data-s]')) a.classList.toggle('on', a.dataset.s === section);
+
+  const state = q.get('state') ?? 'first-run';
+  const filled = state !== 'first-run' && state !== 'empty';
+  const ICON = {
+    ok: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M5 8.2l2 2L11 6"/></svg>',
+    fail: '<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5"/></svg>',
+    spin: '<svg class="ic spin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1.5a6.5 6.5 0 106.5 6.5" stroke-linecap="round"/></svg>',
+  };
+
+  $('welcome').classList.toggle('hidden', state !== 'first-run');
+
+  if (filled) {
+    $('endpoint').value = state === 'bad-endpoint' ? 'http://my-resource.example.com/anthropic/' : 'https://acme-ai.services.ai.azure.com/anthropic/';
+    $('model').value = 'claude-opus-5-5';
+  }
+
+  // The key: its state is shown, its value never is.
+  const pill = $('key-pill'), hint = $('key-hint'), notice = $('key-notice');
+  const keyState = { stored: 'stored', ok: 'stored', testing: 'stored', 'bad-key': 'stored', 'bad-endpoint': 'stored' }[state] ?? (state === 'env' ? 'env' : state === 'no-keychain' ? 'none' : 'empty');
+  if (keyState === 'empty') { pill.textContent = 'Not set'; $('key-clear').classList.add('hidden'); }
+  if (keyState === 'stored') { pill.textContent = 'Saved in your keychain'; pill.classList.add('ok'); $('key').placeholder = 'Paste a key to replace the saved one'; }
+  if (keyState === 'env') {
+    pill.textContent = 'From MITRAM_API_KEY'; pill.classList.add('ok');
+    $('key').placeholder = 'Paste a key to store one instead'; $('key-clear').classList.add('hidden');
+    hint.innerHTML = 'Read at start-up and never stored. To change it, change the variable and restart. Paste a key here to store one instead — a saved key wins over the variable.';
+  }
+  if (keyState === 'none') {
+    pill.textContent = 'Keychain unavailable'; pill.classList.add('warn');
+    $('key').disabled = true; $('key').placeholder = 'Cannot be stored on this machine'; $('key-clear').classList.add('hidden');
+    notice.innerHTML = '<div class="notice"><b>This machine has no keychain, so a key cannot be stored safely.</b> M.I.T.R.A.M will not write it to a file in the clear. Either install and start one (<code>gnome-keyring</code> or KWallet) and reopen this window, or set <code>MITRAM_API_KEY</code> before starting the app.<br><br>An app started from a desktop menu does not see <code>~/.bashrc</code>. Start it from a terminal, or put the variable in <code>~/.config/environment.d/mitram.conf</code>.</div>';
+  }
+
+  // The footer describes where keys go, so it has to be true of the state on screen.
+  if (keyState === 'env') $('foot-text').textContent = 'A key from the environment is held in memory for this session and is never written to disk.';
+  if (keyState === 'none') $('foot-text').parentElement.classList.add('hidden');
+
+  if (state === 'bad-endpoint') {
+    $('endpoint').classList.add('bad');
+    $('endpoint-hint').innerHTML = '<span style="color:var(--vscode-errorForeground)">This endpoint uses plain <code>http</code>. A key is only sent over <code>https</code>, or to this machine.</span>';
+  }
+
+  // Test connection, run automatically on Save. The footer of each result says what was sent.
+  const R = {
+    testing: ['', ICON.spin, '<div><b>Testing the connection…</b><div class="meta">Sending one request with <code>max_tokens: 1</code>.</div></div>'],
+    ok: ['ok', ICON.ok, '<div><b>Connected.</b> <span class="meta">claude-opus-5-5 answered in 412 ms.</span><div class="meta">One request, one output token. Saved settings are in use.</div></div>'],
+    'bad-key': ['fail', ICON.fail, '<div><b>The key was rejected (401).</b><div class="meta">Check the key, and that it belongs to this resource. Nothing else was changed.</div></div>'],
+    'bad-endpoint': ['fail', ICON.fail, '<div><b>Not tested.</b><div class="meta">Nothing was sent: a key is never sent to a plain <code>http</code> endpoint to find out whether it works.</div></div>'],
+  };
+  if (R[state]) {
+    const [cls, icon, body] = R[state];
+    $('result').innerHTML = `<div class="result ${cls}" role="status">${icon}${body}</div>`;
+  }
+  if (state === 'testing') $('save').disabled = $('test').disabled = true;
+</script>
+</body>
+</html>
