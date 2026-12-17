@@ -420,12 +420,18 @@ importing `vscode` to **5**: `extension.ts`, `ports/vscodePorts.ts`, `tools/vsco
 
   **The probe hid that crash, and the user caught it.** It piped stderr to `/dev/null` and grepped for its own output, so it printed plausible JSON while an uncaught-exception dialog sat on screen. Never discard stderr when probing; assert the exit code. The rerun passes on every point with exit 0, and the regression test was proven by putting the crash back. `projects.ts` imports no `electron` and takes `exists` as a parameter, so it is unit-tested rather than parsed: 26 tests, 8 new mutations all caught first time, **94/94**. Suite at **1,369 in 71 files**.
 
-- [ ] **10.25** Node implementations of all eight ports; `NodeFilePort` reused as-is.
-- [ ] **10.26** IPC bridge for `HostToWebview`/`WebviewToHost`, validated with the existing `isWebviewToHost`.
-- [ ] **10.27** Replacements for editor-only features: an in-app diff panel, xterm.js over the same `ProcessManager` events, `shell.openPath` for "open file", no `insertAtCursor`.
-- [ ] **10.28** Voice gets simpler: the renderer calls `getUserMedia` directly, bypassing the loopback server that exists only because a webview has no microphone.
-- [ ] **10.29** Menus, single-instance lock, `npm run dev:desktop` and `npm run package:desktop` for macOS/Windows/Linux. Signing/notarisation and auto-update deferred.
-- [ ] **10.30** README, CHANGELOG and a `docs/RELEASING.md` section for the second artefact.
+> **Re-cut after the desktop design review** ([docs/desktop-design.md](docs/desktop-design.md)).
+> Reading the code showed that nothing outside the VS Code host runs an agent, so the old 10.26
+> ("IPC bridge") had nothing to bridge to. It is now two steps, and the steps after it follow the
+> design's decisions. The ports built so far (10.24a, secrets, config) stay as they are.
+
+- [x] **10.25a** Disk-backed `SecretsPort` and `ConfigPort`. Keys are encrypted by the OS keychain, and the port **refuses** to store anything when there is none rather than falling back to plaintext. Settings have two scopes, and a project's `.mitram/settings.json` is ignored for the eleven settings that name where a key is sent or what runs unasked (`core/storage/userOnlySettings.ts`, compared with `package.json` by a test). **109 mutations, all caught.** Suite at **1,432 in 74 files**.
+- [ ] **10.26a** Extract `ChatController` into core: `run()` and `handle()` out of `ChatViewProvider.ts` behind the ports and a `send` function, with the provider shrinking to an adapter. **The extension must behave exactly as before** — proven by the existing suite, the mutation check and a dev-host run — before a second host is built on it.
+- [ ] **10.26b** The agent host: a utility process per project window, a `Channel` interface, the main process as broker validating with `isWebviewToHost`, and a typed RPC for the ports that need Electron (secrets, prompts, system). Main deletes `MITRAM_*_API_KEY` from its environment before forking. Done when a message typed in the window gets a reply from a fake model, and a command the agent runs cannot see a key.
+- [ ] **10.27** The trusted window: its own preload, a write-only secrets bridge, `PromptsPort` (`Menu.popup`, native dialogs, text input), settings, first run, **Test connection** on save, keys from `MITRAM_API_KEY` / `MITRAM_OPENAI_API_KEY` / `MITRAM_VOICE_API_KEY`, the `editorCommand` setting, and host answers for `setApiKey`, `openSettings`, `pickModel` and `managePermissions`.
+- [ ] **10.28** The in-app diff panel (`diff` + `highlight.js`, read-only) and the host-to-UI message that carries a `DiffView`.
+- [ ] **10.29** MCP add, key and sign-in through the prompts; attachments through the file dialog; notifications; single-instance lock; `dev:desktop` and `package:desktop` for macOS, Windows and Linux. Signing and auto-update stay deferred.
+- [ ] **10.30** Voice through the renderer's `getUserMedia` (no loopback server), README, CHANGELOG and a `docs/RELEASING.md` section for the second artefact.
 
 **Done when:** you can open a folder in the desktop app, chat, have the agent read and edit files,
 run commands behind approvals, use an MCP server and undo a whole chat — with no VS Code

@@ -5,8 +5,9 @@
 > laid out. This file covers what neither does: the parts of the app that the VS Code host never
 > had to build, because VS Code already had them.
 >
-> Nothing here is agreed until the open questions at the end are answered. `PLAN.md` still lists
-> 10.25–10.30 as originally written and will be re-cut once this is settled.
+> The four open questions from the first draft are answered; the answers are folded into the
+> sections below and listed under [Decisions from review](#decisions-from-review). `PLAN.md`
+> has been re-cut to match.
 
 ## What "done" means
 
@@ -160,14 +161,58 @@ The UI already sends `setApiKey` and `openSettings`; the host decides what they 
 | No provider set up | Neither `endpoint` nor `openai.endpoint` is set | The empty chat shows one action, **Connect a model**, which opens Settings → Providers. |
 | Provider set, no model | `model` empty | The same screen, on the model field. |
 | Model set, no key | The run fails with `needsSetup` | The existing error box. **Set API key** now does something. |
-| No OS keychain | `EncryptionUnavailable` from `SecretsPort` | The key field is disabled, with the reason and what to install. **No plaintext fallback.** |
+| No OS keychain | `EncryptionUnavailable` from `SecretsPort` | The key field is disabled, with the reason and the two ways forward: install a keyring, or set `MITRAM_API_KEY`. **No plaintext fallback.** |
+| Everything entered | The user pressed **Save** | **Test connection** runs by itself and the window shows the result. See below. |
+
+### Keys from the environment
+
+Many Linux setups have no Secret Service, and the app refuses to write a key in the clear. The way
+out is an environment variable, read and **never stored**:
+
+| Variable | Is the key for |
+| --- | --- |
+| `MITRAM_API_KEY` | The Azure Foundry (Anthropic) endpoint. The name the eval harness already uses. |
+| `MITRAM_OPENAI_API_KEY` | The OpenAI-compatible endpoint |
+| `MITRAM_VOICE_API_KEY` | The speech-to-text endpoint |
+
+Endpoint and model are not secrets and have no variable: they belong in settings. MCP keys keep
+their own per-server storage.
+
+- **A stored key wins.** Storing one is a deliberate act in the app; a variable is easy to forget
+  and goes stale. When both exist the screen says which is in use and that the other is ignored.
+- **It never reaches the agent's shells.** The variable would otherwise be inherited by every
+  command the agent runs and by every MCP server, and the model could print it with `env` into a
+  transcript sent to the provider. Main reads the three variables **on its first line** and deletes
+  them from `process.env` before anything is forked, then serves them through the secrets port.
+  This keeps them out of the agent's own children. It does not hide them from other processes of
+  the same user, who could read the shell profile anyway.
+- **The screen shows the source, not the value:** "Using `MITRAM_API_KEY` from the environment",
+  with no field to clear it. Removing it means unsetting the variable.
+- **A launcher does not see a shell profile.** An app started from a desktop menu inherits the
+  login session's environment, not `~/.bashrc`. The screen says so beside the message, and the
+  README gives the `environment.d` route.
+
+### Test connection
+
+Runs **automatically on Save**, once endpoint, model and key are all present, and again whenever one
+of them changes. Never at start-up and never in the background. It sends one request with
+`max_tokens: 1`: a few input tokens and one output token on the user's own key.
+
+- The endpoint is checked **before** anything is sent, with the rule core already has: `https`
+  unless it points at this machine. A key is not sent to a plain-`http` host to find out whether it
+  works.
+- Results are the messages core already writes: key rejected, endpoint or deployment not found,
+  unreachable, certificate problem. The window gets the outcome and the model's name, **never** the
+  key.
+- It runs in a short-lived utility process with the same bundle, so it works from **Settings** with
+  no project open, and core still never runs in the main process.
 
 ### Settings screen — what is in the first version
 
 The extension declares 37 settings. Most do not need a screen to be usable.
 
 **In:** Providers (Azure Foundry endpoint, model, model list; the OpenAI-compatible endpoint,
-models and API version; a key for each; **Test connection**). Approvals (`agenticMode` and
+models and API version; a key for each; **Test connection**). Editor (one field, below). Approvals (`agenticMode` and
 `autoApproveAll`, with an explicit warning, and the always-allowed command list from
 `/permissions`). Notifications.
 
@@ -186,11 +231,31 @@ the last two degrade on their own, so the question is only what the desktop answ
 | In the extension | In the desktop app |
 | --- | --- |
 | **View diff** opens the diff editor | An in-app diff panel. See below. |
-| **Open file** at a line | `shell.openPath`, which hands it to the system's default app. No line number. |
+| **Open file** at a line | The user's **editor command** if set, otherwise `shell.openPath` and the system's default app, which cannot take a line number. |
 | **Insert at cursor** | Absent (`insertAtCursor: false`, already hidden). |
 | **Open in terminal** | Absent for now. The process panel already streams output, and `processAction` stops and restarts. xterm.js is deferred, and so is `node-pty`. |
 | The open file as context | Absent. Attach with `@` (`searchFiles`) or the file dialog (`pickFiles`). |
 | Editor diagnostics | Absent. `get_diagnostics` already reports "not available in this environment". |
+
+### Open file: the editor command
+
+A user setting, `editorCommand`, such as `code -g {path}:{line}`, `subl {path}:{line}` or
+`idea --line {line} {path}`. The tool card's file and line arrive as before; the host decides what
+to do with them.
+
+This is a command the app executes, so:
+
+- **User scope only.** It joins the list in `userOnlySettings.ts`. A repository that could set it
+  would run a program of its choosing the first time someone clicked a file name. It is not in the
+  extension's manifest, so the drift test must treat it as a desktop-only addition on top of the
+  manifest's list, not as a mismatch.
+- **No shell.** The template is split into arguments *first* and `{path}` and `{line}` are
+  substituted into those arguments afterwards, then it is started directly. A path containing
+  spaces, quotes or `;` cannot become a second command.
+- **The path is absolute and inside the open project**, as the tool cards already give it; `{line}`
+  is `1` when there is none.
+- **A command that fails to start is reported**, with the command shown and an offer to open the
+  file with the system default instead. It does not silently fall back.
 
 ### The diff panel
 
@@ -244,9 +309,11 @@ the rest, as before.
    the proof that the extraction did not change behaviour. The largest step, and the riskiest to
    the shipping product.
 2. **10.26b — the agent host.** Utility process, `Channel`, main as broker, RPC for secrets,
-   prompts and system. End to end with a fake model: type a message, see a reply.
-3. **10.27 — the trusted window.** `PromptsPort`, settings, first run, and the four host-handled
-   messages above.
+   prompts and system. Main strips the `MITRAM_*_API_KEY` variables on its first line. End to end
+   with a fake model: type a message, see a reply, and show that a command the agent runs cannot
+   see the key.
+3. **10.27 — the trusted window.** `PromptsPort`, settings, first run, Test connection, the
+   environment-variable keys, the editor command, and the four host-handled messages above.
 4. **10.28 — the diff panel**, and the message that carries it.
 5. **10.29 — MCP flows, attachments, notifications**, single-instance lock, `dev:desktop` and
    `package:desktop`.
@@ -263,15 +330,11 @@ the rest, as before.
   what its bridge exposes, what it loads, and a probe that proves `require`, `process` and
   `ipcRenderer` are undefined in it.
 
-## Open questions
+## Decisions from review
 
-1. **No keychain on Linux.** Refuse, as designed, or also accept an environment variable
-   (`MITRAM_API_KEY`) read at start-up and never stored? Many Linux setups have no Secret Service.
-   Refusing is the safe default, and the environment variable is the usual way around it.
-2. **Open file.** `shell.openPath` uses the system default and ignores the line number. Is that
-   enough for the first version, or should there be an "editor command" setting
-   (for example `code -g {path}:{line}`)?
-3. **Test connection** sends one small request on the user's key and costs a few tokens. Wanted on
-   first run, or only on a button?
-4. **One utility process per window** is the recommendation. Confirm, or say if one shared agent
-   process is preferred.
+| Question | Answer | Where it landed |
+| --- | --- | --- |
+| No keychain on Linux | Accept an environment variable as well | [Keys from the environment](#keys-from-the-environment) |
+| Is `shell.openPath` enough for Open file | No: add an editor-command setting | [Open file: the editor command](#open-file-the-editor-command) |
+| Run Test connection on first run | Yes, automatically | [Test connection](#test-connection) |
+| One utility process per window | Yes | [Decision 1](#decision-1--where-the-agent-runs) |
