@@ -675,6 +675,119 @@ const desktopProjectsMutations = [
   },
 ];
 
+/*
+ * API keys. The crypto is injected, which is what makes the case that matters reachable from a
+ * test: an OS with no usable keychain. The tempting fallback there is to write the value anyway
+ * so the feature "works", which would put keys where anything on the machine can read them.
+ */
+const desktopSecretsMutations = [
+  {
+    what: 'a missing keychain is ignored, so secrets are written in the clear',
+    edits: [
+      {
+        find: `      if (!crypto.isEncryptionAvailable()) return Promise.reject(new EncryptionUnavailable());`,
+        replace: `      if (false) return Promise.reject(new EncryptionUnavailable());`,
+      },
+    ],
+    expect: 'refuses to store rather than falling back to plaintext',
+  },
+  {
+    what: 'the keychain is checked once at construction, so one that starts late never works',
+    edits: [
+      {
+        find: `  const values = load(file);`,
+        replace: `  const values = load(file);\n  const availableOnce = crypto.isEncryptionAvailable();`,
+      },
+      {
+        find: `      if (!crypto.isEncryptionAvailable()) return Promise.reject(new EncryptionUnavailable());`,
+        replace: `      if (!availableOnce) return Promise.reject(new EncryptionUnavailable());`,
+      },
+    ],
+    expect: 'checks on every write, so a keychain that starts late is still used',
+  },
+  {
+    what: 'a value that cannot be decrypted throws instead of asking for the key again',
+    edits: [
+      {
+        // The 8-space indent is the `catch` inside `get`, not the one in `load`.
+        find: `        return Promise.resolve(undefined);`,
+        replace: `        throw new Error('decrypt failed');`,
+      },
+    ],
+    expect: 'answers undefined rather than throwing',
+  },
+  {
+    what: 'entries that are not strings are kept, so a decrypt is attempted on junk',
+    edits: [
+      {
+        find: `      Object.entries(parsed as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),`,
+        replace: `      Object.entries(parsed as Record<string, unknown>) as [string, string][],`,
+      },
+    ],
+    expect: 'does not carry entries that are not strings back to disk',
+  },
+  {
+    what: 'writes are not queued, so two renames of the store can interleave',
+    edits: [
+      {
+        find: `    queue = queue.then(() => writeAtomic(file, Object.fromEntries(values)));
+    return queue;`,
+        replace: `    return writeAtomic(file, Object.fromEntries(values));`,
+      },
+    ],
+    expect: 'does not lose a key when writes overlap',
+  },
+];
+
+/*
+ * Settings, in two scopes. The project scope is `.mitram/settings.json` inside the open folder,
+ * which a cloned repository can ship — so most of these are about what such a file may not do.
+ * `settings.ts` reads `mcpServers`, `agenticMode` and `autoApproveAll` through `getUser`
+ * precisely so a repository cannot start a process on the machine that cloned it.
+ */
+const desktopConfigMutations = [
+  {
+    what: 'getUser consults the project file, so a repository can switch approvals off',
+    edits: [
+      {
+        find: `      const value = user.lookup(key);`,
+        replace: `      const value = project?.lookup(key) ?? user.lookup(key);`,
+      },
+    ],
+    expect: 'cannot switch approvals off',
+  },
+  {
+    what: 'the project scope is ignored entirely, so a project cannot configure itself',
+    edits: [{ find: `      const fromProject = project?.lookup(key);`, replace: `      const fromProject = undefined;` }],
+    expect: 'lets a project override an ordinary setting',
+  },
+  {
+    what: 'update writes the project file, putting user choices into version control',
+    edits: [
+      {
+        find: `      await writeAtomic(userFile, next);`,
+        replace: `      await writeAtomic(projectFile ?? userFile, next);`,
+      },
+    ],
+    expect: 'never touches the project file',
+  },
+  {
+    what: 'the read cache is not invalidated, so a write is invisible to the next read',
+    edits: [{ find: `      user.invalidate();`, replace: `      void 0;` }],
+    expect: 'is visible to the next read, even inside one filesystem tick',
+  },
+  {
+    what: 'a file edited by hand is never noticed, because the cache never expires',
+    edits: [{ find: `    if (next === signature) return cached;`, replace: `    if (signature !== '') return cached;` }],
+    expect: 'picks up a file edited by hand',
+  },
+  {
+    what: 'a flat dotted key is not found, only the nested shape',
+    edits: [{ find: `      if (Object.hasOwn(values, key)) return values[key];`, replace: `      void 0;` }],
+    expect: 'reads a dotted key written flat',
+  },
+];
+
 const chatStateMutations = [
   {
     what: 'capabilities are merged, so one granted can never be withdrawn',
@@ -935,6 +1048,21 @@ const suites = [
     tests: 'test/desktopProjects.test.ts',
     typecheck: 'packages/desktop/tsconfig.json',
     mutations: desktopProjectsMutations,
+  },
+  {
+    // API keys. The crypto is injected, which is what makes the case that matters reachable:
+    // an OS with no usable keychain.
+    target: 'packages/desktop/src/ports/secrets.ts',
+    tests: 'test/desktopSecrets.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopSecretsMutations,
+  },
+  {
+    // Settings in two scopes. The project scope is a file a cloned repository can ship.
+    target: 'packages/desktop/src/ports/config.ts',
+    tests: 'test/desktopConfig.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopConfigMutations,
   },
 ];
 
