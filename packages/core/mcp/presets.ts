@@ -135,6 +135,30 @@ export const MCP_PRESETS: McpPreset[] = [
     ],
   },
   {
+    id: 'figma',
+    label: 'Figma',
+    description: 'Read designs, components and styles from your Figma files.',
+    entry: {
+      url: 'https://mcp.figma.com/mcp',
+      transport: 'http',
+      /*
+       * `X-Figma-Token`, not the usual `Authorization: Bearer`.
+       *
+       * Figma rejects a personal access token sent the ordinary way, with
+       * "figd_ tokens must be passed via X-Figma-Token header, not Authorization" — so a server
+       * added by hand with the Bearer default could never connect, whatever the user did with
+       * the key.
+       *
+       * The key goes through whole, with no prefix, which is why `format` is bare `{key}`.
+       */
+      auth: { kind: 'header', name: 'X-Figma-Token', format: '{key}' },
+    },
+    secret: {
+      label: 'Figma personal access token',
+      hint: 'Create one in Figma under Settings → Security → Personal access tokens. Stored in secret storage, never in settings.json.',
+    },
+  },
+  {
     id: 'sentry',
     label: 'Sentry',
     description: 'Look up issues and stack traces from your Sentry projects.',

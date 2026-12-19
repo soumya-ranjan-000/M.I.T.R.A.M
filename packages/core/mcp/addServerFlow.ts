@@ -7,7 +7,7 @@
 // never reaches settings.
 
 import type { PathEnv } from './paths';
-import type { McpServerEntry } from './config';
+import type { McpAuth, McpServerEntry } from './config';
 import type { PickItem, PromptsPort } from '../ports';
 import { normalizeDirectory } from './paths';
 import { MCP_PRESETS, type McpPreset, type PresetField, buildEntry, hasDesktopDisplay } from './presets';
@@ -226,13 +226,59 @@ async function addCustomServer(deps: AddServerDeps): Promise<string | undefined>
       if (variable === undefined) return CANCELLED;
       entry.auth = { kind: 'env', name: variable.trim() };
     } else {
-      entry.auth = { kind: 'header', name: 'Authorization', format: 'Bearer {key}' };
+      const header = await askHeader(deps, id);
+      if (header === CANCELLED) return CANCELLED;
+      entry.auth = header;
     }
     if (!(await askKey(deps, id, `API key for ${id}`, 'Stored in secret storage, never in settings.json.'))) return CANCELLED;
   }
 
   await deps.store.add(id, entry);
   return id;
+}
+
+/**
+ * Asks how a remote server wants its key sent.
+ *
+ * This used to be assumed: every custom remote server was written with
+ * `Authorization: Bearer {key}`, which is what most servers want and what nearly everyone would
+ * choose. The trouble is that it was the *only* thing the wizard could produce, so a server
+ * wanting any other header could not be added through the UI at all — the user had to find
+ * `settings.json` and know that `auth.name` and `auth.format` existed.
+ *
+ * Figma is a real example: it refuses a token sent the usual way, answering
+ * "figd_ tokens must be passed via X-Figma-Token header, not Authorization", so a server added
+ * here could never connect however correct the key was.
+ *
+ * The default is still Bearer and is one keypress away, so the common path is unchanged.
+ */
+async function askHeader(deps: AddServerDeps, id: string): Promise<McpAuth | undefined> {
+  const style = await deps.prompts.pick(
+    [
+      { id: 'bearer', label: 'Authorization: Bearer <key>', detail: 'What most servers expect' },
+      { id: 'custom', label: 'A different header…', detail: 'For example X-Figma-Token or X-API-Key' },
+    ],
+    { title: `Add ${id}`, placeholder: 'How should the key be sent?' },
+  );
+  if (!style) return CANCELLED;
+  if (style.id === 'bearer') return { kind: 'header', name: 'Authorization', format: 'Bearer {key}' };
+
+  const name = await deps.prompts.input({
+    title: `Add ${id}`,
+    prompt: 'Name of the header that carries the key',
+    placeholder: 'X-Figma-Token',
+    validate: (text) => {
+      const value = text.trim();
+      if (!value) return 'A header name is required.';
+      // A header name with a space or a colon in it produces a request the server rejects as
+      // malformed, which surfaces far from here as a connection failure with no obvious cause.
+      return /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(value) ? undefined : 'A header name cannot contain spaces or punctuation such as ":".';
+    },
+  });
+  if (name === undefined) return CANCELLED;
+  // The key goes through whole: a header like `X-Figma-Token` carries the token by itself, and a
+  // prefix would be sent to the server as part of the credential.
+  return { kind: 'header', name: name.trim(), format: '{key}' };
 }
 
 /**

@@ -71,7 +71,7 @@ describe('addMcpServer: the key never reaches the renderer', () => {
 
   it('keeps the key out of the entry on the custom path too', async () => {
     const { run, added, keys } = harness({
-      picks: ['custom', 'remote', 'key'],
+      picks: ['custom', 'remote', 'key', 'bearer'],
       inputs: ['my server', 'https://mcp.example.com/mcp', KEY],
     });
     await run();
@@ -104,6 +104,24 @@ describe('addMcpServer: backing out writes nothing', () => {
     { what: 'the authentication picker', script: { picks: ['custom', 'local', undefined], inputs: ['my server', 'npx thing'] } },
     { what: 'the env variable name', script: { picks: ['custom', 'local', 'key'], inputs: ['my server', 'npx thing', undefined] } },
     { what: 'the custom key', script: { picks: ['custom', 'local', 'key'], inputs: ['my server', 'npx thing', 'API_TOKEN', undefined] } },
+    /*
+     * The two steps the header question added. A wizard abandoned here must leave no server and
+     * no orphan key, exactly like every step before it.
+     *
+     * Both scripts deliberately supply a key *after* the cancelled step. Without it these tests
+     * could not fail: the mutation check showed that ignoring the cancellation still wrote
+     * nothing, because the flow carried on to the key prompt, ran out of scripted answers, and
+     * abandoned the wizard there instead. The extra input means the only thing stopping a write
+     * is the cancellation itself.
+     */
+    {
+      what: 'the header-style picker',
+      script: { picks: ['custom', 'remote', 'key', undefined], inputs: ['my server', 'https://mcp.example.com/mcp', KEY] },
+    },
+    {
+      what: 'the custom header name',
+      script: { picks: ['custom', 'remote', 'key', 'custom'], inputs: ['my server', 'https://mcp.example.com/mcp', undefined, KEY] },
+    },
   ];
 
   for (const { what, script } of cases) {
@@ -148,6 +166,25 @@ describe('addMcpServer: presets', () => {
     const { run, added } = harness({ picks: ['preset:playwright', 'true'] });
     await run();
     expect(added()[0].entry.env).toEqual({ PLAYWRIGHT_MCP_HEADLESS: 'true' });
+  });
+
+  it('sends a Figma token the way Figma demands', async () => {
+    /*
+     * Figma rejects a personal access token sent the ordinary way, answering
+     * "figd_ tokens must be passed via X-Figma-Token header, not Authorization" — verified
+     * against the live server. With `Authorization: Bearer` the connection fails however correct
+     * the token is, so the header name and the bare `{key}` format are the whole preset.
+     */
+    const { run, added, keys } = harness({ picks: ['preset:figma'], inputs: [KEY] });
+    const id = await run();
+
+    expect(id).toBe('figma');
+    expect(added()[0].entry.auth).toEqual({ kind: 'header', name: 'X-Figma-Token', format: '{key}' });
+    // No `Bearer ` prefix: that header carries the token by itself, and a prefix would be sent
+    // to Figma as part of the credential.
+    expect(added()[0].entry.auth?.format).not.toContain('Bearer');
+    expect(keys()[0].key).toBe(KEY);
+    expect(JSON.stringify(added()[0].entry)).not.toContain(KEY);
   });
 
   it('warns before writing an option this machine cannot run', async () => {
@@ -196,12 +233,62 @@ describe('addMcpServer: custom servers', () => {
 
   it('turns the typed name into an id that is free', async () => {
     // Two servers with the same name must not overwrite each other.
-    const { run, added, keys } = harness({ picks: ['custom', 'remote', 'key'], inputs: ['My Server', 'https://mcp.example.com', KEY] }, { taken: ['my-server'] });
+    const { run, added, keys } = harness({ picks: ['custom', 'remote', 'key', 'bearer'], inputs: ['My Server', 'https://mcp.example.com', KEY] }, { taken: ['my-server'] });
     await run();
 
     expect(added()[0].id).toBe('my-server-2');
     // The key is filed under the same id, or the server would start without one.
     expect(keys()[0].id).toBe('my-server-2');
+  });
+
+  it('lets a server name the header its key goes in', async () => {
+    /*
+     * Until this existed, every custom remote server was written with
+     * `Authorization: Bearer {key}` and there was no way to say otherwise short of hand-editing
+     * settings.json. Figma is the case that proved it matters: it answers a token sent that way
+     * with "figd_ tokens must be passed via X-Figma-Token header, not Authorization".
+     */
+    const { run, added } = harness({
+      picks: ['custom', 'remote', 'key', 'custom'],
+      inputs: ['my server', 'https://mcp.example.com/mcp', 'X-Figma-Token', KEY],
+    });
+    await run();
+
+    // Bare `{key}`: that header carries the token by itself, and a prefix would be sent to the
+    // server as part of the credential.
+    expect(added()[0].entry.auth).toEqual({ kind: 'header', name: 'X-Figma-Token', format: '{key}' });
+    expect(JSON.stringify(added()[0].entry)).not.toContain(KEY);
+  });
+
+  it('still defaults to Authorization: Bearer, which is what most servers want', async () => {
+    // The common path must stay one keypress, or this question is a tax on everyone to help the
+    // few servers that need it.
+    const { run, added } = harness({
+      picks: ['custom', 'remote', 'key', 'bearer'],
+      inputs: ['my server', 'https://mcp.example.com/mcp', KEY],
+    });
+    await run();
+    expect(added()[0].entry.auth).toEqual({ kind: 'header', name: 'Authorization', format: 'Bearer {key}' });
+  });
+
+  it('refuses a header name that would make a malformed request', async () => {
+    // A space or a colon produces a request the server rejects as malformed, which surfaces far
+    // from here as a connection failure with no obvious cause.
+    const { prompts, run } = harness({
+      picks: ['custom', 'remote', 'key', 'custom'],
+      inputs: ['my server', 'https://mcp.example.com/mcp', 'X-Figma-Token', KEY],
+    });
+    await run();
+
+    const asked = prompts.calls.filter((c) => c.kind === 'input').at(-2)!.detail as {
+      validate?: (text: string) => string | undefined;
+    };
+    for (const bad of ['X-Api Key', 'Authorization:', 'a b', '']) {
+      expect(asked.validate?.(bad), bad).toBeTruthy();
+    }
+    for (const good of ['X-Figma-Token', 'X-API-Key', 'Authorization']) {
+      expect(asked.validate?.(good), good).toBeUndefined();
+    }
   });
 
   it('offers browser sign-in only for a remote server', async () => {

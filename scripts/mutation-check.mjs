@@ -256,6 +256,77 @@ const addServerFlowMutations = [
     ],
     expect: 'refuses a host that merely looks local',
   },
+  {
+    /*
+     * The bug a user hit. Figma answers a token sent the ordinary way with
+     * "figd_ tokens must be passed via X-Figma-Token header, not Authorization", so a server
+     * written with the Bearer default can never connect however correct the key is.
+     */
+    what: 'a custom header is sent with a Bearer prefix, which the server reads as part of the key',
+    edits: [
+      {
+        find: `  return { kind: 'header', name: name.trim(), format: '{key}' };`,
+        replace: `  return { kind: 'header', name: name.trim(), format: 'Bearer {key}' };`,
+      },
+    ],
+    expect: 'lets a server name the header its key goes in',
+  },
+  {
+    what: 'the header question is skipped, so every remote server gets Authorization: Bearer',
+    edits: [
+      {
+        find: `      const header = await askHeader(deps, id);\n      if (header === CANCELLED) return CANCELLED;\n      entry.auth = header;`,
+        replace: `      entry.auth = { kind: 'header', name: 'Authorization', format: 'Bearer {key}' };`,
+      },
+    ],
+    expect: 'lets a server name the header its key goes in',
+  },
+  {
+    what: 'cancelling the header question carries on and writes the server anyway',
+    edits: [{ find: `      if (header === CANCELLED) return CANCELLED;`, replace: `      if (false) return CANCELLED;` }],
+    expect: 'leaves nothing behind when the user cancels at the header-style picker',
+  },
+  {
+    what: 'a header name with spaces or a colon is accepted, producing a malformed request',
+    edits: [
+      {
+        find: `      return /^[A-Za-z0-9!#$%&'*+.^_\`|~-]+$/.test(value) ? undefined : 'A header name cannot contain spaces or punctuation such as ":".';`,
+        replace: `      return undefined;`,
+      },
+    ],
+    expect: 'refuses a header name that would make a malformed request',
+  },
+];
+
+/**
+ * The server catalogue. Pure data, so the mutations here are about what a preset *claims*.
+ *
+ * Figma is the one that earns a test: it refuses the usual `Authorization: Bearer` and wants its
+ * token in `X-Figma-Token` by itself. Both halves — the header name and the bare `{key}` with no
+ * prefix — were verified against the live server, and getting either wrong fails at connect
+ * time, far from this file.
+ */
+const presetMutations = [
+  {
+    what: 'Figma is sent its token the ordinary way, which Figma rejects',
+    edits: [
+      {
+        find: `      auth: { kind: 'header', name: 'X-Figma-Token', format: '{key}' },`,
+        replace: `      auth: { kind: 'header', name: 'Authorization', format: 'Bearer {key}' },`,
+      },
+    ],
+    expect: 'sends a Figma token the way Figma demands',
+  },
+  {
+    what: 'the Figma token gains a Bearer prefix, which is sent as part of the credential',
+    edits: [
+      {
+        find: `      auth: { kind: 'header', name: 'X-Figma-Token', format: '{key}' },`,
+        replace: `      auth: { kind: 'header', name: 'X-Figma-Token', format: 'Bearer {key}' },`,
+      },
+    ],
+    expect: 'sends a Figma token the way Figma demands',
+  },
 ];
 
 /**
@@ -1053,6 +1124,7 @@ const suites = [
   { target: 'packages/core/safety/autoApproval.ts', tests: 'test/autoApproval.test.ts', mutations: autoApprovalMutations },
   { target: 'packages/core/safety/approvalLedger.ts', tests: 'test/approvalLedger.test.ts', mutations: approvalLedgerMutations },
   { target: 'packages/core/mcp/addServerFlow.ts', tests: 'test/addServerFlow.test.ts', mutations: addServerFlowMutations },
+  { target: 'packages/core/mcp/presets.ts', tests: 'test/addServerFlow.test.ts', mutations: presetMutations },
   { target: 'packages/core/diff/diffView.ts', tests: 'test/diffView.test.ts', mutations: diffViewMutations },
   { target: 'packages/core/protocol/chatState.ts', tests: 'test/chatState.test.ts', mutations: chatStateMutations },
   { target: 'packages/core/protocol/composerInput.ts', tests: 'test/composerInput.test.ts', mutations: composerInputMutations },
@@ -1115,10 +1187,27 @@ const suites = [
   },
 ];
 
+/*
+ * An optional filter: `node scripts/mutation-check.mjs mcp/` runs only the suites whose target
+ * path contains that text.
+ *
+ * The full run takes many minutes, which is fine in CI and a trap when iterating: a run killed
+ * part-way leaves the file it was editing in its mutated state, because the restore happens in
+ * the `finally` below. Being able to check one suite in seconds is what stops that happening.
+ * With no argument, everything runs, so CI is unchanged.
+ */
+const only = process.argv[2];
+const selected = only ? suites.filter((suite) => suite.target.includes(only)) : suites;
+
+if (only && selected.length === 0) {
+  console.error(`No suite matches "${only}". Targets:\n${suites.map((s) => `  ${s.target}`).join('\n')}`);
+  process.exit(1);
+}
+
 let total = 0;
 let survived = 0;
 
-for (const suite of suites) {
+for (const suite of selected) {
   const original = readFileSync(suite.target, 'utf8');
   console.log(`\n${suite.target}`);
 

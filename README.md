@@ -98,7 +98,7 @@ A sub-agent either **explores** (read-only: reading, searching and diagnostics) 
 
 ### Tools from MCP servers
 
-[MCP](https://modelcontextprotocol.io) servers give the agent tools this extension does not have: a real browser, your issue tracker, a database. Open the **MCP servers** panel from the plug icon in the chat header or type `/mcp`, then **+** to add one. Ready-made entries cover **Playwright** (browse pages, click, type, screenshot), **GitHub**, **Filesystem**, **Atlassian** (Jira and Confluence), **PostgreSQL** and **Sentry**; **Custom…** takes any command or `https` URL.
+[MCP](https://modelcontextprotocol.io) servers give the agent tools this extension does not have: a real browser, your issue tracker, a database. Open the **MCP servers** panel from the plug icon in the chat header or type `/mcp`, then **+** to add one. Ready-made entries cover **Playwright** (browse pages, click, type, screenshot), **GitHub**, **Filesystem**, **Atlassian** (Jira and Confluence), **Figma**, **PostgreSQL** and **Sentry**; **Custom…** takes any command or `https` URL.
 
 Servers are shared across your projects (user settings), so adding one once is enough. A server that needs an API key asks for it in a password box, and the key goes into VS Code's secret storage, never into `settings.json`. The panel shows each server's state, how many tools it offers, and buttons to set its key, disable, reconnect or remove it.
 
@@ -153,7 +153,7 @@ Things that keep a long run on track:
 
 An [MCP](https://modelcontextprotocol.io) server is a small program that offers tools. Connect one and the agent can do things this extension cannot: drive a browser, read your Jira issues, query a database.
 
-**Adding one.** Click the plug icon in the chat header (or type `/mcp`) and press **+**. Pick a ready-made entry — Playwright, GitHub, Filesystem, Atlassian, PostgreSQL, Sentry — or **Custom…** for any command or `https` URL. You are asked for anything it needs, such as a directory or an API key. The panel then shows whether it connected and how many tools it offers.
+**Adding one.** Click the plug icon in the chat header (or type `/mcp`) and press **+**. Pick a ready-made entry — Playwright, GitHub, Filesystem, Atlassian, Figma, PostgreSQL, Sentry — or **Custom…** for any command or `https` URL. You are asked for anything it needs, such as a directory or an API key. The panel then shows whether it connected and how many tools it offers.
 
 **Signing in with OAuth.** Some hosted servers, Atlassian's among them, sign you in through your browser instead of taking a key. Choose **Atlassian** in the picker and approve access when the page opens; there is nothing to paste. M.I.T.R.A.M registers itself with the server automatically and renews access in the background. If a server shows **Sign in** in the panel, press it; **Sign out** forgets the saved sign-in. For another server that supports it, use **Custom…** → **Sign in with your browser (OAuth)**, or `"auth": { "kind": "oauth" }` by hand. The sign-in is kept in VS Code's secret storage, and a browser only opens when you press **Sign in**. Over Remote SSH or WSL, VS Code forwards the return address for you.
 
