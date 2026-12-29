@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **A desktop app (preview):** the same agent in a window of its own, built from this repository with `npm run package:desktop` (Linux AppImage and `.deb`; macOS and Windows targets exist but have not been built, and nothing is signed yet). One window per project folder, with **Open Folder…** and **Open Recent**. Chats, approvals, edits, commands, background processes, MCP servers and voice work as in the extension. Edits and changed files open in a diff panel inside the window, with **Allow**, **Reject**, **Revert** and **Keep**. A **Settings** window, which opens by itself on the first launch, takes the endpoint, the model and the API key, and tests the connection when you save. Keys are encrypted with the operating system's keychain or not stored at all, and the window never shows one. The Settings window also has **Approvals** (Agentic mode, Approve everything, and this project's always-allowed commands, which `/permissions` opens), **Editor** (an editor command such as `code -g {path}:{line}`, so a file name on a card opens in your editor at the line) and **Notifications** (system notifications for approvals, finished runs, pauses and errors while the window is not in front). Opening a folder from the command line while the app runs hands it to the running copy. Not there yet: sub-agents, the local search that attaches matching files to each message, **Open in terminal**, and automatic updates. See **Desktop app** in the README.
 - **MCP keys in a header the server names:** adding a custom remote server now asks how its key is sent: `Authorization: Bearer …` (the default) or a header the server names, such as `X-API-Key`, which carries the key on its own.
 - **Figma signs in through the browser:** the Figma preset now uses OAuth, since Figma's hosted server no longer accepts personal access tokens. A Figma server added earlier is switched over when the extension starts and its old token is deleted; press **Sign in** in the MCP panel.
 - **OpenPencil preset:** create and edit designs in OpenPencil, signed in through the browser.
 - **Faster search after a restart:** the local workspace index behind `mitram.retrieveContext` is cached on disk, compressed, so it no longer has to be rebuilt from scratch every time VS Code starts. It is kept in VS Code's storage for this extension and never sent anywhere.
+- **Status bar:** token usage and the number of running background processes now sit in a strip along the bottom of the chat, so the "Enter to send" hint under the message box no longer disappears after the first reply.
+- **Room for a wide chat:** when the chat is at least 1000 pixels wide, the text column stays at a readable width and the plan, changed files and processes move into a column beside it. In a normal side bar nothing changes.
 
 ## 0.9.0
 
