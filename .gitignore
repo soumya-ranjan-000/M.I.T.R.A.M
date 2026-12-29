@@ -2,7 +2,11 @@ node_modules/
 dist/
 webview-ui/dist/
 *.vsix
+# Packaged desktop builds: `electron-builder` writes a ~270MB unpacked Electron here.
+release/
 .vscode-test/
 test/evals/results/
+test/retrieval/results/
 coverage/
 test-results/
+.playwright-mcp/

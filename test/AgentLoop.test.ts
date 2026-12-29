@@ -2,14 +2,14 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AgentEvent, AgentOptions, runAgent } from '../src/agent/AgentLoop';
-import { SUMMARY_PREFIX } from '../src/agent/contextManager';
-import { SUMMARY_SYSTEM } from '../src/agent/summarize';
-import { emptyBoard } from '../src/agent/board';
-import type { Board } from '../src/webview/protocol';
-import type { ChatMessage, ModelProvider, ProviderEvent, StreamRequest } from '../src/providers/ModelProvider';
-import { createDefaultRegistry } from '../src/tools';
-import { nodeFilePort } from '../src/tools/NodeFilePort';
+import { AgentEvent, AgentOptions, runAgent } from '@mitram/core/agent/AgentLoop';
+import { SUMMARY_PREFIX } from '@mitram/core/agent/contextManager';
+import { SUMMARY_SYSTEM } from '@mitram/core/agent/summarize';
+import { emptyBoard } from '@mitram/core/agent/board';
+import type { Board } from '@mitram/core/protocol';
+import type { ChatMessage, ModelProvider, ProviderEvent, StreamRequest } from '@mitram/core/providers/ModelProvider';
+import { createDefaultRegistry } from '@mitram/core/tools';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
 
 type Turn = ProviderEvent[];
 
@@ -71,6 +71,40 @@ function setup(turns: Turn[], over: Partial<AgentOptions> = {}, summaryText?: st
   };
   return { provider, events, history, options, ac };
 }
+
+describe('runAgent file changes', () => {
+  it('reports what each edit and creation changed, keyed by the tool call', async () => {
+    await fs.writeFile(path.join(tmp, 'diffme.txt'), 'one two');
+    const changes: { callId: string; abs: string; before: string | null; after: string }[] = [];
+    const { options } = setup(
+      [
+        [
+          use('e1', 'edit_file', { path: 'diffme.txt', old_string: 'two', new_string: '2' }),
+          use('c1', 'create_file', { path: 'made/new.txt', content: 'fresh' }),
+          stop('tool_use'),
+        ],
+        [stop('end_turn')],
+      ],
+      { onFileChange: (c) => changes.push(c) },
+    );
+    await runAgent(options);
+
+    const edit = changes.find((c) => c.callId === 'e1');
+    const create = changes.find((c) => c.callId === 'c1');
+    expect(edit).toMatchObject({ abs: path.join(tmp, 'diffme.txt'), before: 'one two', after: 'one 2' });
+    expect(create).toMatchObject({ abs: path.join(tmp, 'made', 'new.txt'), before: null, after: 'fresh' });
+  });
+
+  it('reports nothing for a rejected edit', async () => {
+    const changes: unknown[] = [];
+    const { options } = setup(
+      [[use('e2', 'edit_file', { path: 'a.txt', old_string: 'hello', new_string: 'bye' }), stop('tool_use')], [stop('end_turn')]],
+      { onFileChange: (c) => changes.push(c), requestApproval: async () => 'reject' },
+    );
+    await runAgent(options);
+    expect(changes).toEqual([]);
+  });
+});
 
 describe('runAgent', () => {
   it('runs a tool and feeds the result back to the model', async () => {
@@ -177,6 +211,86 @@ describe('runAgent', () => {
     // assistant tool_use is always followed by its tool_result
     expect(history.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
     expect((history[2].content as any[])[0].type).toBe('tool_result');
+  });
+
+  it('records a result for a call whose run throws outside the tool', async () => {
+    const { options, history } = setup(
+      [
+        [use('t1', 'create_file', { path: 'thrown.txt', content: 'x' }), stop('tool_use')],
+        [stop('end_turn')],
+      ],
+      { exclusive: async () => Promise.reject(new Error('queue broke')) },
+    );
+    await runAgent(options);
+    expect(history[2].content).toEqual([{ type: 'tool_result', tool_use_id: 't1', content: 'queue broke', is_error: true }]);
+  });
+
+  it('does not add late results once a newer run has moved the history on', async () => {
+    const { options, history, ac } = setup([[use('t1', 'create_file', { path: 'late.txt', content: 'x' }), stop('tool_use')]], {
+      requestApproval: async () => {
+        // What the next message does while this call is still stopping.
+        ac.abort();
+        history.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'interrupted' }] });
+        history.push({ role: 'user', content: 'next message' });
+        return 'reject';
+      },
+    });
+    await expect(runAgent(options)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'user']);
+    expect(history.at(-1)?.content).toBe('next message');
+  });
+
+  it('reads a message sent mid-step before its next request', async () => {
+    const inbox: ChatMessage[] = [];
+    const { options, provider } = setup(
+      [
+        [use('t1', 'read_file', { path: 'a.txt' }), stop('tool_use')],
+        [text('ok, skipping the tests'), stop('end_turn')],
+      ],
+      {
+        takeMessages: () => inbox.splice(0),
+        onEvent: (e) => {
+          if (e.type === 'tool_start') inbox.push({ role: 'user', content: 'skip the tests' });
+        },
+      },
+    );
+    await runAgent(options);
+    const second = provider.requests[1];
+    expect(second.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'user']);
+    expect((second[2].content as any[])[0].type).toBe('tool_result');
+    expect(second[3].content).toBe('skip the tests');
+  });
+
+  it('answers a message sent while the model was finishing instead of stopping', async () => {
+    const inbox: ChatMessage[] = [];
+    const { options, provider, history } = setup(
+      [
+        [text('All done.'), stop('end_turn')],
+        [text('Adding that too.'), stop('end_turn')],
+      ],
+      {
+        takeMessages: () => inbox.splice(0),
+        onEvent: (e) => {
+          if (e.type === 'text' && provider.requests.length === 1) inbox.push({ role: 'user', content: 'also update the README' });
+        },
+      },
+    );
+    await runAgent(options);
+    expect(provider.requests).toHaveLength(2);
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(history[2].content).toBe('also update the README');
+  });
+
+  it('shows command output on the card while it runs', async () => {
+    const { options, events } = setup([
+      [use('t1', 'run_command', { command: 'echo live; sleep 1' }), stop('tool_use')],
+      [stop('end_turn')],
+    ]);
+    await runAgent(options);
+    const live = events.filter((e) => e.type === 'tool_output' && e.id === 't1');
+    expect(live[0]).toEqual({ type: 'tool_output', id: 't1', text: 'live\n' });
+    const updates = events.filter((e) => e.type === 'tool_update' && e.id === 't1');
+    expect(updates.at(-1)).toMatchObject({ status: 'ok' });
   });
 
   it('reports refusals', async () => {
@@ -483,5 +597,62 @@ describe('runAgent', () => {
       expect(String(failing.history[0].content)).toMatch(/removed to save context/);
       expect(failing.events.some((e) => e.type === 'notice' && /^Trimmed older context/.test((e as any).text))).toBe(true);
     });
+  });
+});
+
+describe('runAgent steering', () => {
+  it('skips calls not yet started once the user sends a message, and lets the model read it', async () => {
+    await fs.writeFile(path.join(tmp, 'steer.txt'), 'one');
+    let steer = new AbortController();
+    const waiting: ChatMessage[] = [];
+    const { options, history } = setup(
+      [
+        [
+          use('e1', 'edit_file', { path: 'steer.txt', old_string: 'one', new_string: 'two' }),
+          use('e2', 'edit_file', { path: 'steer.txt', old_string: 'two', new_string: 'three' }),
+          stop('tool_use'),
+        ],
+        [text('ok, stopping'), stop('end_turn')],
+      ],
+      {
+        isAutoApproved: () => true,
+        // The user writes while the first edit runs.
+        onFileChange: () => {
+          waiting.push({ role: 'user', content: 'wait, leave it at two' });
+          steer.abort();
+        },
+        takeMessages: () => {
+          if (steer.signal.aborted) steer = new AbortController();
+          return waiting.splice(0);
+        },
+        interrupt: () => steer.signal,
+      },
+    );
+    await runAgent(options);
+    expect(await fs.readFile(path.join(tmp, 'steer.txt'), 'utf8')).toBe('two');
+    const results = history.find((m) => Array.isArray(m.content) && (m.content as any[]).some((b) => b.type === 'tool_result')) as ChatMessage;
+    const second = (results.content as any[]).find((b) => b.tool_use_id === 'e2');
+    expect(second).toMatchObject({ is_error: true, content: expect.stringMatching(/^Not run: the user sent a new message/) });
+    // The message comes straight after the results, before the model's next turn.
+    const i = history.indexOf(results);
+    expect(history[i + 1]).toEqual({ role: 'user', content: 'wait, leave it at two' });
+  });
+
+  it('hands the interrupt to the tools of this loop only', async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const registry = createDefaultRegistry();
+    registry.register({ ...registry.get('list_dir')!, run: async (_i, ctx) => (seen.push(ctx.interrupt), 'x') });
+    const signal = new AbortController().signal;
+    const { options } = setup([[use('l', 'list_dir', {}), stop('tool_use')], [stop('end_turn')]], { registry, interrupt: () => signal });
+    options.ctx = { ...options.ctx, interrupt: new AbortController().signal };
+    await runAgent(options);
+    expect(seen).toEqual([signal]);
+
+    // A loop with no interrupt of its own (a sub-agent) must not pass on one it inherited.
+    seen.length = 0;
+    const sub = setup([[use('l', 'list_dir', {}), stop('tool_use')], [stop('end_turn')]], { registry });
+    sub.options.ctx = { ...sub.options.ctx, interrupt: signal };
+    await runAgent(sub.options);
+    expect(seen).toEqual([undefined]);
   });
 });

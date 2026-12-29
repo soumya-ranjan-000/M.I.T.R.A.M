@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CLEARED_TOOL_OUTPUT, REMOVED_CONTEXT, REMOVED_TURNS, SUMMARY_PREFIX, estimateMessageTokens, manageContext, manageContextAsync,
-} from '../src/agent/contextManager';
-import type { ChatMessage } from '../src/providers/ModelProvider';
+  CLEARED_TOOL_OUTPUT, INTERRUPTED_TOOL_RESULT, REMOVED_CONTEXT, REMOVED_TURNS, SUMMARY_PREFIX, estimateMessageTokens, manageContext,
+  manageContextAsync, repairToolPairs,
+} from '@mitram/core/agent/contextManager';
+import { REMOVED_IMAGE } from '@mitram/core/agent/attachments';
+import type { ChatMessage } from '@mitram/core/providers/ModelProvider';
+import { fakeImage } from './imageFixtures';
 
 const big = (n: number) => 'x'.repeat(n);
 
@@ -74,6 +77,15 @@ describe('manageContext', () => {
     expect(String(h[0].content)).toContain(REMOVED_CONTEXT);
     expect(String(h[0].content)).toContain('question 1');
     expect(String(h.at(-4)!.content)).toContain('<context>'); // current turn untouched
+    assertValid(h);
+  });
+
+  it('removes retrieved code from old messages like attached context', () => {
+    const ctx = `<retrieved>\nsrc/a.ts:1-20 (a)\n<snippet path="src/a.ts" lines="1-20">\n${big(80_000)}\n</snippet>\n</retrieved>\n`;
+    const h = [...turn(1, 100, ctx), ...turn(2, 100, ctx), ...turn(3, 100, ctx), ...turn(4, 100, ctx)];
+    manageContext(h, opts);
+    expect(String(h[0].content)).toBe(`${REMOVED_CONTEXT}\nquestion 1`);
+    expect(String(h.at(-4)!.content)).toContain('<retrieved>');
     assertValid(h);
   });
 
@@ -204,5 +216,113 @@ describe('manageContextAsync (summaries)', () => {
     const r = await manageContextAsync(h, opts);
     expect(r.droppedMessages).toBeGreaterThan(0);
     expect(r.summarized).toBe(false);
+  });
+});
+
+describe('images in the context', () => {
+  // A 1000×750 screenshot padded to about 1.3 MB of base64.
+  const withImage = (text: string): ChatMessage => ({
+    role: 'user',
+    content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: fakeImage(1000, 750, 1_000_000) } },
+      { type: 'text', text },
+    ],
+  });
+  const types = (m: ChatMessage) => (m.content as { type: string }[]).map((b) => b.type);
+
+  it('counts an image by its pixels, not by the size of its base64', () => {
+    const tokens = estimateMessageTokens(withImage('hi'));
+    expect(tokens).toBeGreaterThanOrEqual(1000);
+    expect(tokens).toBeLessThan(1100);
+  });
+
+  it('does not trim a short chat just because it has a screenshot', () => {
+    const history = [withImage('what is this?')];
+    expect(manageContext(history, opts).changed).toBe(false);
+    expect(types(history[0])).toEqual(['image', 'text']);
+  });
+
+  it('removes images from older turns when trimming, but keeps the current turn’s', () => {
+    const history: ChatMessage[] = [withImage('old question'), { role: 'assistant', content: 'old answer' }];
+    for (let i = 0; i < 14; i++) history.push(...turn(i));
+    history.push(withImage('current question'));
+    const result = manageContext(history, opts);
+    expect(result.removedAttachments).toBe(1);
+    expect(result.changed).toBe(true);
+    expect(history[0].content).toEqual([
+      { type: 'text', text: REMOVED_IMAGE },
+      { type: 'text', text: 'old question' },
+    ]);
+    expect(types(history[history.length - 1])).toEqual(['image', 'text']);
+    assertValid(history);
+  });
+});
+
+describe('repairToolPairs', () => {
+  const call = (...ids: string[]): ChatMessage => ({
+    role: 'assistant',
+    content: ids.map((id) => ({ type: 'tool_use' as const, id, name: 'run_command', input: { command: 'npm test' } })),
+  });
+  const results = (...ids: string[]): ChatMessage => ({
+    role: 'user',
+    content: ids.map((id) => ({ type: 'tool_result' as const, tool_use_id: id, content: 'ok' })),
+  });
+  const interrupted = (id: string) => ({ type: 'tool_result', tool_use_id: id, content: INTERRUPTED_TOOL_RESULT, is_error: true });
+
+  it('leaves a valid history alone', () => {
+    const history = [...turn(1, 10), ...turn(2, 10)];
+    const before = structuredClone(history);
+    expect(repairToolPairs(history)).toBe(0);
+    expect(history).toEqual(before);
+  });
+
+  it('answers calls cut off by a message sent while they ran', () => {
+    // The 400 seen in practice: two calls, then the next message with no results between.
+    const history: ChatMessage[] = [{ role: 'user', content: 'run the tests' }, call('a', 'b'), { role: 'user', content: 'continue' }];
+    expect(repairToolPairs(history)).toBe(2);
+    expect(history[2]).toEqual({ role: 'user', content: [interrupted('a'), interrupted('b')] });
+    // Kept apart from the user's message, which still starts its own turn.
+    expect(history[3]).toEqual({ role: 'user', content: 'continue' });
+    assertValid(history);
+  });
+
+  it('answers calls at the end of a chat saved mid-run', () => {
+    const history: ChatMessage[] = [{ role: 'user', content: 'go' }, call('a')];
+    expect(repairToolPairs(history)).toBe(1);
+    assertValid(history);
+  });
+
+  it('adds only the missing results to a partial set', () => {
+    const history: ChatMessage[] = [{ role: 'user', content: 'go' }, call('a', 'b'), results('b')];
+    expect(repairToolPairs(history)).toBe(1);
+    expect((history[2].content as any[]).map((b) => b.tool_use_id)).toEqual(['a', 'b']);
+    assertValid(history);
+  });
+
+  it('drops results that landed after the conversation moved on', () => {
+    const history: ChatMessage[] = [
+      { role: 'user', content: 'go' },
+      call('a'),
+      { role: 'user', content: 'continue' },
+      results('a'),
+      { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+    ];
+    expect(repairToolPairs(history)).toBe(2);
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'user', 'assistant']);
+    expect(history[2].content).toEqual([interrupted('a')]);
+    assertValid(history);
+  });
+
+  it('drops a duplicate result but keeps the rest of its message', () => {
+    const history: ChatMessage[] = [{ role: 'user', content: 'go' }, call('a'), results('a', 'a')];
+    expect(repairToolPairs(history)).toBe(1);
+    expect(history[2]).toEqual(results('a'));
+  });
+
+  it('keeps calls and their repaired results together when old turns are trimmed', () => {
+    const history: ChatMessage[] = [...turn(0), { role: 'user', content: 'go' }, call('a'), ...turn(1), ...turn(2), ...turn(3)];
+    repairToolPairs(history);
+    manageContext(history, { windowTokens: 20_000, fixedTokens: 0 });
+    assertValid(history);
   });
 });

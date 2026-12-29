@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!--
+    Same rule as index.html: no 'unsafe-inline', no connect-src, nothing from the network. This
+    window asks for API keys, so it is the last place to relax any of it.
+
+    Note what is *not* here: no interpolation. The page is static and fills itself from the spec
+    through `textContent`, so a label containing `<script>` is drawn as those characters rather
+    than parsed. A page built by string concatenation would have needed escaping to be correct;
+    this one cannot have the bug at all.
+  -->
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+  />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="prompt.css" />
+  <title>M.I.T.R.A.M</title>
+</head>
+<body>
+  <main>
+    <h1 id="title"></h1>
+    <p id="prompt" hidden></p>
+
+    <!-- The input half. Hidden for a pick. -->
+    <input id="field" type="text" hidden autocomplete="off" spellcheck="false" />
+    <p id="problem" role="alert" hidden></p>
+
+    <!-- The pick half. Hidden for an input. Rows are added by prompt.js. -->
+    <ul id="choices" role="listbox" hidden></ul>
+
+    <div class="actions">
+      <button id="cancel" type="button">Cancel</button>
+      <button id="ok" type="button" class="primary">OK</button>
+    </div>
+  </main>
+  <script src="prompt.js"></script>
+</body>
+</html>

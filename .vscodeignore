@@ -1,4 +1,5 @@
 # Everything not needed at runtime stays out of the package.
+# The host loads exactly two built things: dist/extension.js and packages/ui/dist/.
 src/**
 test/**
 sandbox/**
@@ -6,21 +7,32 @@ scripts/**
 media/logo.svg
 docs/**
 node_modules/**
-webview-ui/src/**
-webview-ui/node_modules/**
-webview-ui/*.json
-webview-ui/*.ts
+packages/core/**
+packages/ui/src/**
+packages/ui/node_modules/**
+packages/ui/*.json
+packages/ui/*.ts
+# The Electron shell is a separate app. None of it belongs in the extension package.
+packages/desktop/**
+designs/**
+tsconfig.base.json
 .vscode/**
+.claude/**
 .gitignore
 PLAN.md
 esbuild.js
 tsconfig.json
 vitest.config.ts
 dist/evals.js
+dist/retrieval-bench.js
+dist/mcp-smoke.js
+dist/mcp-smoke-playwright.js
 **/*.map
 **/*.ts
 *.vsix
 azure-pipelines.yml
 coverage/**
 test-results/**
+# Page snapshots the Playwright MCP server writes when it runs from the workspace root.
+.playwright-mcp/**
 media/screenshots/**

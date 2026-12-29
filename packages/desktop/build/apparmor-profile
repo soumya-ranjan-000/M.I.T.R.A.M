@@ -1,0 +1,24 @@
+# AppArmor profile for M.I.T.R.A.M, installed to /etc/apparmor.d/mitram.
+#
+# Ubuntu 23.10 and later set `kernel.apparmor_restrict_unprivileged_userns=1`, which stops an
+# unconfined program from creating a user namespace. Chromium's sandbox needs one. Without this
+# file it falls back to the setuid helper, finds it is not setuid, and aborts before any window
+# appears — exiting 0 with nothing on stderr, so it looks like the app silently did nothing.
+#
+# `flags=(unconfined)` means this profile does not confine the app: it exists only to carry the
+# `userns` permission. That is the same arrangement Chrome, Slack and VS Code ship, and it is why
+# this grants nothing an ordinary unconfined program did not already have before 23.10.
+#
+# The path is the real binary rather than the /usr/bin/mitram symlink, because AppArmor matches
+# the executable after symlinks are resolved.
+
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile mitram /opt/M.I.T.R.A.M/mitram flags=(unconfined) {
+  userns,
+
+  # Site-local additions, if an administrator writes any. Never shipped by the package.
+  include if exists <local/mitram>
+}

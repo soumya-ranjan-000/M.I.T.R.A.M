@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Node types only. There is no `vscode` here and no DOM: the main and preload processes are
+    // Node, and the renderer is the UI package's job, not this one's.
+    "types": ["node"],
+    // Checking only. esbuild.mjs does the emitting, because both entry points import from
+    // `@mitram/core`, which lives outside this package: `tsc` would either refuse (every source
+    // file must sit under `rootDir`) or emit `require('@mitram/core/protocol')`, a path that
+    // resolves to a TypeScript file Electron cannot load.
+    "noEmit": true
+  },
+  // `src/renderer` holds only static HTML, so nothing there is compiled. The core protocol is
+  // listed so the imports resolve to source rather than to a build artefact that need not exist.
+  "include": ["src/**/*.ts", "../core/protocol"]
+}

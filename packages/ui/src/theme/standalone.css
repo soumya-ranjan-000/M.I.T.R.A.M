@@ -1,0 +1,225 @@
+/*
+ * The theme the UI falls back on when there is no VS Code to supply one.
+ *
+ * `styles.css` reads 69 `--vscode-*` variables. Inside a webview VS Code injects them from the
+ * user's theme; in a plain browser or an Electron window nothing does, and 32 of the 69 are used
+ * with no fallback at all — so without this file the app renders as unstyled text on white, or
+ * invisible text on white.
+ *
+ * This file is NOT part of the webview bundle. It is emitted alongside it as
+ * `assets/standalone.css` and linked only by hosts that have no theme of their own, before
+ * `index.css`. The webview keeps using VS Code's own variables, so the user's chosen theme still
+ * wins there and nothing about today's extension changes.
+ *
+ * Values are VS Code's own Dark Modern and Light Modern defaults, so the standalone app looks
+ * like the editor it came from rather than like a different product.
+ *
+ * Each variable is declared ONCE, with `light-dark()` picking per theme. The obvious alternative
+ * — a light palette and a dark palette in two blocks — means 69 lines duplicated, which drift
+ * apart the first time someone adds a variable to one and not the other. Here, switching theme
+ * is a change to `color-scheme` alone: one line, and all 69 follow it.
+ */
+
+:root {
+  /* Follow the OS unless a host forces one below. */
+  color-scheme: light dark;
+
+  /* ---------- Typography ---------- */
+  /* Not colours, so not light-dark(): these are the same whichever way the theme goes. */
+  --vscode-font-family: system-ui, -apple-system, 'Segoe UI', ui-sans-serif, sans-serif;
+  --vscode-font-size: 13px;
+  --vscode-editor-font-family: ui-monospace, 'Cascadia Mono', 'Menlo', 'Consolas', monospace;
+  --vscode-editor-font-size: 13px;
+
+  /* ---------- Surfaces ---------- */
+  --vscode-foreground: light-dark(#3b3b3b, #cccccc);
+  --vscode-descriptionForeground: light-dark(#6a6a6a, #9d9d9d);
+  --vscode-editor-background: light-dark(#ffffff, #1f1f1f);
+  --vscode-sideBar-background: light-dark(#f8f8f8, #181818);
+  --vscode-editorGroupHeader-tabsBackground: light-dark(#f8f8f8, #181818);
+  --vscode-editorWidget-background: light-dark(#f8f8f8, #202020);
+  --vscode-panel-background: light-dark(#ffffff, #1f1f1f);
+  --vscode-panel-border: light-dark(#e5e5e5, #2b2b2b);
+  --vscode-widget-border: light-dark(#e5e5e5, #313131);
+  --vscode-widget-shadow: light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.36));
+  --vscode-focusBorder: light-dark(#005fb8, #0078d4);
+
+  /* ---------- Buttons ---------- */
+  --vscode-button-background: light-dark(#005fb8, #0078d4);
+  --vscode-button-foreground: #ffffff;
+  --vscode-button-hoverBackground: light-dark(#0258a8, #026ec1);
+  --vscode-button-secondaryBackground: light-dark(#e5e5e5, #313131);
+  --vscode-button-secondaryForeground: light-dark(#3b3b3b, #cccccc);
+  --vscode-button-secondaryHoverBackground: light-dark(#cccccc, #3c3c3c);
+  --vscode-toolbar-hoverBackground: light-dark(rgba(184, 184, 184, 0.31), rgba(90, 93, 94, 0.31));
+
+  /* ---------- Badges and links ---------- */
+  --vscode-badge-background: light-dark(#cccccc, #616161);
+  --vscode-badge-foreground: light-dark(#3b3b3b, #f8f8f8);
+  --vscode-textLink-foreground: light-dark(#005fb8, #4daafc);
+  --vscode-textCodeBlock-background: light-dark(#f2f2f2, #0a0a0a);
+  --vscode-keybindingLabel-background: light-dark(rgba(221, 221, 221, 0.4), rgba(128, 128, 128, 0.17));
+  --vscode-keybindingLabel-border: light-dark(rgba(204, 204, 204, 0.4), rgba(51, 51, 51, 0.6));
+  --vscode-progressBar-background: light-dark(#005fb8, #0078d4);
+
+  /* ---------- Inputs ---------- */
+  --vscode-input-background: light-dark(#ffffff, #313131);
+  --vscode-input-foreground: light-dark(#3b3b3b, #cccccc);
+  --vscode-input-border: light-dark(#cecece, #3c3c3c);
+  --vscode-input-placeholderForeground: light-dark(#767676, #989898);
+  --vscode-inputOption-activeBackground: light-dark(rgba(0, 95, 184, 0.2), rgba(36, 137, 255, 0.35));
+  --vscode-inputOption-activeBorder: light-dark(#005fb8, #2488db);
+  --vscode-inputOption-activeForeground: light-dark(#000000, #ffffff);
+  --vscode-inputValidation-errorBackground: light-dark(#f2dede, #5a1d1d);
+  --vscode-inputValidation-errorBorder: light-dark(#be1100, #be1100);
+  --vscode-inputValidation-warningBackground: light-dark(#f6f5d2, #352a05);
+
+  /* ---------- Lists and menus ---------- */
+  --vscode-list-hoverBackground: light-dark(#f2f2f2, #2a2d2e);
+  --vscode-list-activeSelectionBackground: light-dark(#0060c0, #04395e);
+  --vscode-list-activeSelectionForeground: #ffffff;
+  --vscode-menu-background: light-dark(#ffffff, #1f1f1f);
+  --vscode-menu-foreground: light-dark(#3b3b3b, #cccccc);
+  --vscode-menu-border: light-dark(#cecece, #454545);
+  --vscode-menu-selectionBackground: light-dark(#005fb8, #0078d4);
+  --vscode-menu-selectionForeground: #ffffff;
+
+  /* ---------- Widgets the composer menu borrows ---------- */
+  --vscode-editorSuggestWidget-background: light-dark(#f8f8f8, #202020);
+  --vscode-editorSuggestWidget-border: light-dark(#cecece, #454545);
+  --vscode-editorSuggestWidget-selectedBackground: light-dark(#0060c0, #04395e);
+  --vscode-editorSuggestWidget-selectedForeground: #ffffff;
+  --vscode-editorHoverWidget-background: light-dark(#f8f8f8, #202020);
+  --vscode-editorHoverWidget-border: light-dark(#cecece, #454545);
+
+  /* ---------- Status colours ---------- */
+  --vscode-errorForeground: light-dark(#e51400, #f85149);
+  --vscode-editorError-foreground: light-dark(#e51400, #f14c4c);
+  --vscode-editorWarning-foreground: light-dark(#bf8803, #cca700);
+  --vscode-testing-iconPassed: light-dark(#388a34, #73c991);
+  --vscode-testing-iconFailed: light-dark(#e51400, #f14c4c);
+  --vscode-charts-orange: light-dark(#d18616, #d18616);
+  --vscode-charts-yellow: light-dark(#b89500, #cca700);
+
+  /* ---------- Changed files ---------- */
+  --vscode-gitDecoration-addedResourceForeground: light-dark(#587c0c, #81b88b);
+  --vscode-gitDecoration-deletedResourceForeground: light-dark(#ad0707, #c74e39);
+  --vscode-gitDecoration-modifiedResourceForeground: light-dark(#895503, #e2c08d);
+
+  /* ---------- Terminal, for command output ---------- */
+  --vscode-terminal-ansiRed: light-dark(#cd3131, #cd3131);
+  --vscode-terminal-ansiGreen: light-dark(#00bc00, #0dbc79);
+  --vscode-terminal-ansiYellow: light-dark(#949800, #e5e510);
+  --vscode-terminal-ansiBlue: light-dark(#0451a5, #2472c8);
+  --vscode-terminal-ansiCyan: light-dark(#0598bc, #11a8cd);
+  --vscode-terminal-ansiBrightBlack: light-dark(#666666, #666666);
+  --vscode-terminal-ansiBrightYellow: light-dark(#b5ba00, #f5f543);
+}
+
+/*
+ * Forcing a theme.
+ *
+ * These are the class names VS Code puts on <body>, reused so a host can drive this stylesheet
+ * the same way without learning a second vocabulary. Because every variable above is a
+ * `light-dark()`, setting `color-scheme` is all each one needs to do.
+ */
+body.vscode-light {
+  color-scheme: light;
+}
+
+body.vscode-dark {
+  color-scheme: dark;
+}
+
+/*
+ * High contrast.
+ *
+ * `styles.css:500` already drops the dimming on cards for these classes; what it cannot do is
+ * supply the colours, which is this file's job. Pure black and white with saturated borders,
+ * matching VS Code's own high contrast themes.
+ */
+body.vscode-high-contrast,
+body.vscode-high-contrast-light {
+  --vscode-focusBorder: #f38518;
+  --vscode-panel-border: var(--vscode-foreground);
+  --vscode-widget-border: var(--vscode-foreground);
+  --vscode-input-border: var(--vscode-foreground);
+  --vscode-menu-border: var(--vscode-foreground);
+  --vscode-widget-shadow: transparent;
+  --vscode-keybindingLabel-border: var(--vscode-foreground);
+  /* Nothing is dimmed by colour in high contrast: hover has a border instead. */
+  --vscode-list-hoverBackground: transparent;
+  --vscode-toolbar-hoverBackground: transparent;
+}
+
+body.vscode-high-contrast {
+  color-scheme: dark;
+  --vscode-foreground: #ffffff;
+  --vscode-descriptionForeground: #ffffff;
+  --vscode-editor-background: #000000;
+  --vscode-sideBar-background: #000000;
+  --vscode-editorGroupHeader-tabsBackground: #000000;
+  --vscode-editorWidget-background: #0c141f;
+  --vscode-menu-background: #000000;
+  --vscode-menu-foreground: #ffffff;
+  --vscode-editorSuggestWidget-background: #0c141f;
+  --vscode-editorHoverWidget-background: #0c141f;
+  --vscode-input-background: #000000;
+  --vscode-input-foreground: #ffffff;
+  --vscode-button-background: #0078d4;
+  --vscode-button-secondaryBackground: #000000;
+  --vscode-badge-background: #000000;
+  --vscode-badge-foreground: #ffffff;
+  --vscode-textLink-foreground: #3794ff;
+  --vscode-textCodeBlock-background: #000000;
+  --vscode-list-activeSelectionBackground: #0078d4;
+  --vscode-menu-selectionBackground: #0078d4;
+  --vscode-editorSuggestWidget-selectedBackground: #0078d4;
+}
+
+body.vscode-high-contrast-light {
+  color-scheme: light;
+  --vscode-foreground: #292929;
+  --vscode-descriptionForeground: #292929;
+  --vscode-editor-background: #ffffff;
+  --vscode-sideBar-background: #ffffff;
+  --vscode-editorGroupHeader-tabsBackground: #ffffff;
+  --vscode-editorWidget-background: #ffffff;
+  --vscode-menu-background: #ffffff;
+  --vscode-menu-foreground: #292929;
+  --vscode-editorSuggestWidget-background: #ffffff;
+  --vscode-editorHoverWidget-background: #ffffff;
+  --vscode-input-background: #ffffff;
+  --vscode-input-foreground: #292929;
+  --vscode-button-background: #0f4a85;
+  --vscode-button-secondaryBackground: #ffffff;
+  --vscode-badge-background: #ffffff;
+  --vscode-badge-foreground: #292929;
+  --vscode-textLink-foreground: #0f4a85;
+  --vscode-textCodeBlock-background: #ffffff;
+  --vscode-list-activeSelectionBackground: #0f4a85;
+  --vscode-menu-selectionBackground: #0f4a85;
+  --vscode-editorSuggestWidget-selectedBackground: #0f4a85;
+  --vscode-focusBorder: #006bbd;
+}
+
+/*
+ * A host that has not set any class still gets high contrast when the OS asks for it. Written as
+ * `:not()` so an explicit class above always wins over the system preference.
+ */
+@media (prefers-contrast: more) {
+  body:not(.vscode-light):not(.vscode-dark):not(.vscode-high-contrast):not(.vscode-high-contrast-light) {
+    --vscode-focusBorder: #f38518;
+    --vscode-panel-border: var(--vscode-foreground);
+    --vscode-widget-border: var(--vscode-foreground);
+    --vscode-input-border: var(--vscode-foreground);
+    --vscode-menu-border: var(--vscode-foreground);
+    --vscode-widget-shadow: transparent;
+    --vscode-foreground: light-dark(#292929, #ffffff);
+    --vscode-descriptionForeground: light-dark(#292929, #ffffff);
+    --vscode-editor-background: light-dark(#ffffff, #000000);
+    --vscode-sideBar-background: light-dark(#ffffff, #000000);
+    --vscode-list-hoverBackground: transparent;
+    --vscode-toolbar-hoverBackground: transparent;
+  }
+}

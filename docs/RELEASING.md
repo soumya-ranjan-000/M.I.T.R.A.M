@@ -37,3 +37,26 @@ Publishing from the pipeline (optional, off by default):
 3. Run the pipeline manually from `main`/`master` and tick **Publish to the VS Code Marketplace**.
 
 The `publisher` in `package.json` must be the ID of a publisher you own, or publishing fails.
+
+## The desktop app
+
+The desktop app (`packages/desktop`) is a second artefact, built and released separately from the `.vsix`. It is
+not built by `azure-pipelines.yml`, and `.vscodeignore` keeps it out of the extension package.
+
+Each release:
+1. Set `version` in `packages/desktop/package.json` to the extension's version; the installer file names come from it.
+2. `npm run package:desktop` on each platform you ship. electron-builder builds for the machine it runs on: a Linux
+   AppImage and `.deb` on Linux, a `.dmg` on a Mac, an NSIS installer on Windows. The output is in
+   `packages/desktop/release/`, which git ignores.
+3. Check what went into the package: `npx asar list packages/desktop/release/linux-unpacked/resources/app.asar`
+   should show only `dist/` files and `package.json`. No `.ts`, no `.map`, no `node_modules`. A production build
+   omits source maps on purpose; a stray one would carry the source.
+4. Start the packaged binary (on Linux, `packages/desktop/release/linux-unpacked/mitram`) against a test project and go through the
+   first run: the Settings window opening by itself, an endpoint, model and key saved and tested, one message with an
+   edit to approve, and **Revert all**.
+
+Not set up yet, and needed before builds go to anyone else:
+- **Signing.** macOS needs a Developer ID certificate and notarisation; Windows needs a code-signing certificate.
+  Unsigned builds work, but Gatekeeper and SmartScreen warn before the first launch.
+- **Automatic updates.** There are none. A new version is installed by hand over the old one; settings, keys and
+  chats are kept, because they live in the user's data folder, not next to the app.

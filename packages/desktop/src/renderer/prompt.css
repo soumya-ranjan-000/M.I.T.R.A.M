@@ -1,0 +1,84 @@
+/* Follows the OS, as standalone.css does: this window sits beside native dialogs and should not
+   be the one thing on screen in the wrong theme. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1f2328;
+  --muted: #656d76;
+  --accent: #0969da;
+  --card: #f6f8fa;
+  --line: #d0d7de;
+  --danger: #cf222e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --accent: #4493f8;
+    --card: #161b22;
+    --line: #30363d;
+    --danger: #f85149;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+main { padding: 16px; display: flex; flex-direction: column; gap: 10px; height: 100vh; }
+
+h1 { font-size: 14px; font-weight: 600; margin: 0; }
+#prompt { margin: 0; color: var(--muted); }
+
+input {
+  font: inherit;
+  width: 100%;
+  padding: 7px 9px;
+  color: var(--fg);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+#problem { margin: 0; color: var(--danger); }
+
+#choices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+#choices li { padding: 7px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+#choices li:last-child { border-bottom: none; }
+#choices li[aria-selected='true'] { background: var(--accent); color: #fff; }
+#choices li[aria-selected='true'] .description,
+#choices li[aria-selected='true'] .detail { color: #fff; opacity: 0.85; }
+
+.label { display: block; }
+.description, .detail { display: block; color: var(--muted); font-size: 12px; }
+
+.actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: auto; }
+
+button {
+  font: inherit;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  cursor: pointer;
+}
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

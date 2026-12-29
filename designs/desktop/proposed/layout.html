@@ -1,0 +1,880 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!--
+    The real standalone theme, straight from source — so every colour here is a colour the app
+    actually has. Nothing in this mockup invents a palette.
+  -->
+  <link rel="stylesheet" href="../../../packages/ui/src/theme/standalone.css" />
+  <title>M.I.T.R.A.M — proposed desktop layout</title>
+
+  <!--
+    A MOCKUP. Unlike ../current/preview.html, this is NOT the shipped bundle: the React app only
+    knows how to render one column, which is the whole problem this proposes to fix. The markup
+    below is hand-written to show the shape of a desktop window before any of it is built.
+
+      ?state=empty|active    (default: empty)
+      ?theme=dark|light|high-contrast|high-contrast-light|system
+      ?caps=all|none         (default: all)
+      ?dock=output|closed    (default: closed)
+      ?pty=1                 adds the interactive Terminal tab — see the note on .dock-tab
+      ?menu=workspace        opens the folder menu under the workspace pill
+  -->
+  <style>
+    * { box-sizing: border-box; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      font-family: var(--vscode-font-family);
+      font-size: var(--vscode-font-size);
+      color: var(--vscode-foreground);
+      background: var(--vscode-editor-background);
+    }
+
+    button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+
+    /*
+      The window itself: a fixed title bar and status bar, with three columns between them.
+      Grid rather than flex so the columns can be resized later without the rows moving.
+    */
+    .window {
+      height: 100%;
+      display: grid;
+      grid-template-rows: 36px 1fr auto 24px;
+      grid-template-columns: 280px 1fr 360px;
+      grid-template-areas:
+        'title  title   title'
+        'rail   main    panel'
+        'rail   dock    dock'
+        'status status  status';
+    }
+
+    /* ---------- Title bar ---------- */
+    /*
+      Drawn by the app, not the OS. That is a real decision with a cost: it means `frame: false`
+      in the main process, and then the window controls, the drag region and the behaviour of a
+      double-click on the bar are all ours to get right on three platforms.
+    */
+    .titlebar {
+      grid-area: title;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 0 0 12px;
+      background: var(--vscode-sideBar-background);
+      border-bottom: 1px solid var(--vscode-panel-border);
+      -webkit-app-region: drag;
+    }
+    .titlebar button, .workspace-pill { -webkit-app-region: no-drag; }
+
+    .app-name { font-weight: 600; letter-spacing: 0.3px; font-size: 12px; }
+
+    /* The workspace pill: which folder and branch this window is pointed at. A desktop app can
+       have several windows open on different repos, so the window must say which one it is. */
+    .workspace-pill {
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 12px;
+      border-radius: 11px;
+      font-size: 12px;
+      background: var(--vscode-input-background);
+      border: 1px solid var(--vscode-input-border);
+    }
+    .workspace-pill .sep { opacity: 0.4; }
+    .workspace-pill .branch { color: var(--vscode-descriptionForeground); }
+
+    .window-controls { display: flex; height: 100%; }
+    .window-controls button {
+      width: 46px;
+      display: grid;
+      place-items: center;
+      color: var(--vscode-foreground);
+    }
+    .window-controls button:hover { background: var(--vscode-toolbar-hoverBackground); }
+    .window-controls button.close:hover { background: #c42b1c; color: #fff; }
+
+    /* ---------- Left rail ---------- */
+    .rail {
+      grid-area: rail;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--vscode-sideBar-background);
+      border-right: 1px solid var(--vscode-panel-border);
+    }
+    .rail-scroll { flex: 1; overflow-y: auto; min-height: 0; padding: 10px 8px; }
+
+    .new-session {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-weight: 600;
+      background: var(--vscode-button-background);
+      color: var(--vscode-button-foreground);
+    }
+    .new-session:hover { background: var(--vscode-button-hoverBackground); }
+    .new-session .kbd {
+      margin-left: auto;
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--vscode-keybindingLabel-background);
+      border: 1px solid var(--vscode-keybindingLabel-border);
+    }
+
+    .rail-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 10px;
+      border-radius: 6px;
+      text-align: left;
+    }
+    .rail-item:hover { background: var(--vscode-list-hoverBackground); }
+    .rail-item .count { margin-left: auto; color: var(--vscode-descriptionForeground); font-size: 11px; }
+
+    .rail-heading {
+      display: flex;
+      align-items: center;
+      padding: 14px 10px 6px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--vscode-descriptionForeground);
+    }
+    .rail-heading .actions { margin-left: auto; display: flex; gap: 2px; }
+    .rail-heading .actions button { padding: 2px; border-radius: 4px; opacity: 0.8; }
+    .rail-heading .actions button:hover { background: var(--vscode-toolbar-hoverBackground); opacity: 1; }
+
+    /* A session is two lines: what it was about, then what it did. The diff stats are the part
+       that makes a list of past chats scannable — "+2277 −378" says more than a timestamp. */
+    .session { display: block; width: 100%; padding: 6px 10px; border-radius: 6px; text-align: left; }
+    .session:hover { background: var(--vscode-list-hoverBackground); }
+    .session.active { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+    .session .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session .meta {
+      display: flex;
+      gap: 8px;
+      margin-top: 3px;
+      font-size: 11px;
+      color: var(--vscode-descriptionForeground);
+    }
+    .session.active .meta { color: var(--vscode-list-activeSelectionForeground); opacity: 0.85; }
+    .added { color: var(--vscode-gitDecoration-addedResourceForeground); }
+    .removed { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+
+    .rail-footer { border-top: 1px solid var(--vscode-panel-border); padding: 8px; }
+
+    /* ---------- Centre ---------- */
+    .main { grid-area: main; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+
+    /*
+      The transcript is capped and centred. This is the single biggest difference from the
+      sidebar: at 1180px a full-width column gives ~160-character lines, which nobody can read
+      comfortably. The window gets wider; the text column does not.
+    */
+    .transcript { flex: 1; overflow-y: auto; min-height: 0; padding: 24px 0 8px; }
+    .column { max-width: 760px; margin: 0 auto; padding: 0 24px; }
+
+    .msg { margin-bottom: 20px; }
+    .msg-user {
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--vscode-input-background);
+      border: 1px solid var(--vscode-input-border);
+    }
+    .msg-role { font-size: 11px; color: var(--vscode-descriptionForeground); margin-bottom: 6px; }
+    .msg p { margin: 0 0 10px; line-height: 1.6; }
+    .msg p:last-child { margin-bottom: 0; }
+
+    .card {
+      border: 1px solid var(--vscode-widget-border);
+      border-radius: 8px;
+      background: var(--vscode-editorWidget-background);
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }
+    .card .head { display: flex; align-items: center; gap: 8px; }
+    .card .name { font-family: var(--vscode-editor-font-family); }
+    .badge {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 10px;
+      background: var(--vscode-badge-background);
+      color: var(--vscode-badge-foreground);
+    }
+    .ok { color: var(--vscode-testing-iconPassed); }
+
+    pre {
+      margin: 10px 0 0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--vscode-editor-font-family);
+      font-size: 12px;
+      line-height: 1.5;
+      background: var(--vscode-textCodeBlock-background);
+      border: 1px solid var(--vscode-widget-border);
+    }
+    .code-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 12px 0 -8px;
+      font-size: 11px;
+      color: var(--vscode-descriptionForeground);
+    }
+    .code-head .spacer { flex: 1; }
+    .code-head button { padding: 2px 8px; border-radius: 5px; font-size: 11px; }
+    .code-head button:hover { background: var(--vscode-toolbar-hoverBackground); }
+
+    /* The empty state: the window's job is to ask one question. */
+    .empty { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
+    .empty h1 { font-size: 30px; font-weight: 600; text-align: center; margin: 0 0 28px; }
+
+    /* ---------- Composer ---------- */
+    .composer-wrap { padding: 0 24px 20px; }
+    .composer { max-width: 760px; margin: 0 auto; }
+
+    /* Context chips sit above the box: what this message will be sent *with*. In the extension
+       this is implicit in the editor; on the desktop nothing else can say it. */
+    .chips { display: flex; gap: 6px; margin-bottom: -1px; }
+    .chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      font-size: 11px;
+      border: 1px solid var(--vscode-input-border);
+      border-bottom: none;
+      border-radius: 8px 8px 0 0;
+      background: var(--vscode-editorWidget-background);
+      color: var(--vscode-descriptionForeground);
+    }
+
+    .composer-box {
+      border: 1px solid var(--vscode-input-border);
+      border-radius: 0 10px 10px 10px;
+      background: var(--vscode-input-background);
+      box-shadow: 0 2px 12px var(--vscode-widget-shadow);
+    }
+    .composer-box:focus-within { border-color: var(--vscode-focusBorder); }
+    .composer-input { padding: 12px 14px; color: var(--vscode-input-placeholderForeground); min-height: 46px; }
+    .composer-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--vscode-panel-border); }
+    .composer-bar .spacer { flex: 1; }
+    .composer-bar button { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+    .composer-bar button:hover { background: var(--vscode-toolbar-hoverBackground); }
+    .send { background: var(--vscode-button-background) !important; color: var(--vscode-button-foreground) !important; }
+
+    /* ---------- Right panel ---------- */
+    /*
+      Everything here is currently inline in the transcript, where it scrolls away mid-run. On a
+      desktop there is room to keep it visible, which is what the extra width should buy.
+    */
+    .panel {
+      grid-area: panel;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--vscode-sideBar-background);
+      border-left: 1px solid var(--vscode-panel-border);
+    }
+    .tabs { display: flex; border-bottom: 1px solid var(--vscode-panel-border); }
+    .tab {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      font-size: 12px;
+      color: var(--vscode-descriptionForeground);
+      border-bottom: 1px solid transparent;
+    }
+    .tab.active { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
+    .panel-scroll { flex: 1; overflow-y: auto; min-height: 0; padding: 8px; }
+
+    .file-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      text-align: left;
+    }
+    .file-row:hover { background: var(--vscode-list-hoverBackground); }
+    .file-row .kind { width: 12px; text-align: center; font-weight: 700; font-size: 11px; }
+    .file-row .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); }
+    .file-row .stat { font-size: 11px; }
+    .k-created { color: var(--vscode-gitDecoration-addedResourceForeground); }
+    .k-modified { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+    .k-deleted { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+
+    .panel-section { padding: 14px 8px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--vscode-descriptionForeground); }
+
+    .proc { padding: 7px 8px; border-radius: 6px; font-size: 12px; }
+    .proc:hover { background: var(--vscode-list-hoverBackground); }
+    .proc .cmd { display: flex; align-items: center; gap: 7px; font-family: var(--vscode-editor-font-family); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .dot.run { background: var(--vscode-testing-iconPassed); }
+    .dot.done { background: var(--vscode-descriptionForeground); }
+    .proc .sub { margin: 3px 0 0 14px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+    .proc .row { display: flex; gap: 6px; margin: 6px 0 0 14px; }
+    .proc .row button { font-size: 11px; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--vscode-input-border); color: var(--vscode-descriptionForeground); }
+    .proc .row button:hover { background: var(--vscode-toolbar-hoverBackground); }
+
+    /* ---------- Workspace menu ---------- */
+    /*
+      What the pill opens. This is the answer to "how do I work on two folders at once", and the
+      answer is deliberately *windows*, not tabs or a multi-root tree.
+
+      `resolveInWorkspace` (workspaceGuard.ts:14) assumes exactly one root, and that assumption is
+      what keeps the agent from writing outside the folder you opened. A multi-root window would
+      have to loosen it — so a second folder gets a second window, each with its own agent, its own
+      approval rules and its own processes. Switching here opens or focuses a window; it never
+      changes what *this* window is pointed at, because a run in progress is scoped to this root.
+    */
+    .menu {
+      position: absolute;
+      top: 34px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 340px;
+      padding: 4px;
+      border-radius: 8px;
+      background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+      border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border));
+      box-shadow: 0 8px 28px var(--vscode-widget-shadow);
+      z-index: 20;
+      -webkit-app-region: no-drag;
+    }
+    .menu-heading { padding: 8px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--vscode-descriptionForeground); }
+    .menu-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border-radius: 5px; text-align: left; font-size: 12px; }
+    .menu-item:hover { background: var(--vscode-list-hoverBackground); }
+    .menu-item .where { display: block; font-size: 11px; color: var(--vscode-descriptionForeground); }
+    .menu-item .kbd { margin-left: auto; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--vscode-keybindingLabel-background); border: 1px solid var(--vscode-keybindingLabel-border); }
+    /* "This window" rather than a tick: the pill already says which folder you are in, and a tick
+       would imply the others could be ticked too — which is the multi-root idea this rejects. */
+    .menu-item .here { margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); }
+    .menu-sep { height: 1px; margin: 4px 6px; background: var(--vscode-panel-border); }
+
+    /* ---------- Bottom dock ---------- */
+    /*
+      Where a command's output goes. Today it goes into the transcript as a tool card, which is
+      right for `npm test` — it answers a question the model asked — and wrong for `npm run dev`,
+      which keeps printing for an hour and scrolls the conversation away under itself.
+
+      The dock spans `main` and `panel` but NOT `rail`: the session list is the one thing that
+      should never be covered by output, since it is how you leave a run that is going badly.
+
+      It is a row of its own in the grid rather than an overlay, so opening it shortens the
+      transcript instead of hiding the end of it. `auto` means a closed dock costs nothing — the
+      same reasoning as `.app-rail:empty` in the shipped CSS.
+    */
+    .dock {
+      grid-area: dock;
+      display: flex;
+      flex-direction: column;
+      height: 220px;
+      min-height: 0;
+      background: var(--vscode-panel-background, var(--vscode-editor-background));
+      border-top: 1px solid var(--vscode-panel-border);
+    }
+    .dock-tabs { display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--vscode-panel-border); }
+    .dock-tab {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 10px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--vscode-descriptionForeground);
+      border-bottom: 1px solid transparent;
+    }
+    .dock-tab.active { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
+    .dock-tabs .spacer { flex: 1; }
+    .dock-tabs .actions { display: flex; gap: 2px; }
+    .dock-tabs .actions button { padding: 4px; border-radius: 4px; opacity: 0.8; }
+    .dock-tabs .actions button:hover { background: var(--vscode-toolbar-hoverBackground); opacity: 1; }
+
+    /* Which process is being shown. A chat can have several running at once — ProcessManager
+       allows eight — so the pane needs a selector, not just a stream. The id (p1, p2…) is the
+       name the agent itself uses, so showing it keeps the two vocabularies the same. */
+    .dock-picker { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border); font-size: 12px; }
+    .dock-picker .proc-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 11px;
+      font-size: 11px;
+      border: 1px solid var(--vscode-input-border);
+      color: var(--vscode-descriptionForeground);
+    }
+    .dock-picker .proc-chip.active { color: var(--vscode-foreground); background: var(--vscode-input-background); }
+    .dock-picker .proc-chip .id { font-family: var(--vscode-editor-font-family); opacity: 0.7; }
+    .dock-picker .spacer { flex: 1; }
+    .dock-picker .exit { font-size: 11px; color: var(--vscode-descriptionForeground); }
+
+    .dock-pane {
+      flex: 1;
+      overflow-y: auto;
+      min-height: 0;
+      margin: 0;
+      padding: 8px 12px;
+      font-family: var(--vscode-editor-font-family);
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      background: var(--vscode-terminal-background, var(--vscode-editor-background));
+    }
+    .dock-pane .dim { color: var(--vscode-descriptionForeground); }
+    .dock-pane .g { color: var(--vscode-terminal-ansiGreen); }
+    .dock-pane .y { color: var(--vscode-terminal-ansiYellow); }
+    .dock-pane .c { color: var(--vscode-terminal-ansiCyan); }
+
+    /* The prompt line only exists in the interactive terminal, which is why it is gated. An
+       output viewer that drew a prompt would be lying about what it can do. */
+    .dock-prompt { display: flex; gap: 8px; padding: 2px 12px 10px; font-family: var(--vscode-editor-font-family); font-size: 12px; }
+    .dock-prompt .caret { width: 7px; height: 15px; background: var(--vscode-foreground); opacity: 0.8; }
+
+    /* ---------- Status bar ---------- */
+    /* Usage lives here instead of in the transcript, where it currently competes with content. */
+    .statusbar {
+      grid-area: status;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 0 12px;
+      font-size: 11px;
+      color: var(--vscode-descriptionForeground);
+      background: var(--vscode-sideBar-background);
+      border-top: 1px solid var(--vscode-panel-border);
+    }
+    .statusbar .spacer { flex: 1; }
+    .statusbar .item { display: flex; align-items: center; gap: 6px; }
+    .meter { width: 70px; height: 4px; border-radius: 2px; background: var(--vscode-input-background); overflow: hidden; }
+    .meter span { display: block; height: 100%; width: 24%; background: var(--vscode-progressBar-background); }
+
+    .hidden { display: none !important; }
+    svg { flex: none; }
+  </style>
+</head>
+<body>
+  <div class="window">
+
+    <!-- ===================== Title bar ===================== -->
+    <div class="titlebar">
+      <span class="app-name">M.I.T.R.A.M</span>
+
+      <div class="workspace-pill">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3h4l1 1.5h8V13H1.5z" opacity=".85"/></svg>
+        <span>M.I.T.R.A.M</span>
+        <span class="sep">/</span>
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><circle cx="12" cy="6" r="1.6"/><path d="M4 5.6v4.8M5.6 4h3.6a2 2 0 0 1 2 2v.3"/></svg>
+        <span class="branch">master</span>
+        <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="opacity:.6"><path d="M4 6.5L8 10.5l4-4"/></svg>
+      </div>
+
+      <!--
+        One folder per window. Switching here opens or focuses another window — it does not change
+        what this one is pointed at, because a run in progress is scoped to this root and its
+        approvals belong to it.
+      -->
+      <div class="menu hidden" id="workspace-menu">
+        <div class="menu-heading">Open folders</div>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3h4l1 1.5h8V13H1.5z" opacity=".85"/></svg>
+          <span>M.I.T.R.A.M<span class="where">~/Dev/my_projects</span></span>
+          <span class="here">This window</span>
+        </button>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3h4l1 1.5h8V13H1.5z" opacity=".85"/></svg>
+          <span>api<span class="where">~/work</span></span>
+        </button>
+
+        <div class="menu-sep"></div>
+        <div class="menu-heading">Recent</div>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>
+          <span>api<span class="where">~/side</span></span>
+        </button>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>
+          <span>dotfiles<span class="where">~</span></span>
+        </button>
+
+        <div class="menu-sep"></div>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.5 4.5h4l1 1.5h8v7h-13z"/><path d="M8 8v4M6 10h4"/></svg>
+          Open Folder…
+          <span class="kbd">Ctrl O</span>
+        </button>
+      </div>
+
+      <div class="window-controls">
+        <button title="Minimise"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1"/></svg></button>
+        <button title="Maximise"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+        <button class="close" title="Close"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1"/></svg></button>
+      </div>
+    </div>
+
+    <!-- ===================== Left rail ===================== -->
+    <div class="rail">
+      <div class="rail-scroll">
+        <button class="new-session">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>
+          New Session
+          <span class="kbd">Ctrl N</span>
+        </button>
+
+        <div style="height:10px"></div>
+
+        <button class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 6h6M5 9h4"/></svg>
+          Automations
+        </button>
+
+        <div class="rail-heading">
+          Sessions
+          <span class="actions">
+            <button title="Search"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L14 14"/></svg></button>
+            <button title="Filter"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4h12l-4.6 5v4L6.6 11V9z"/></svg></button>
+          </span>
+        </div>
+
+        <button class="session active">
+          <span class="title">Capability flags for the desktop host</span>
+          <span class="meta"><span class="added">+184</span><span class="removed">−47</span><span>2 min ago</span></span>
+        </button>
+        <button class="session">
+          <span class="title">Standalone theme for the Electron window</span>
+          <span class="meta"><span class="added">+225</span><span class="removed">−12</span><span>2 hrs ago</span></span>
+        </button>
+        <button class="session">
+          <span class="title">Move the chat state machine into core</span>
+          <span class="meta"><span class="added">+2277</span><span class="removed">−378</span><span>yesterday</span></span>
+        </button>
+
+        <div class="rail-heading">Archive</div>
+        <button class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="3"/><path d="M3.2 6v7h9.6V6M6.5 9h3"/></svg>
+          Done
+          <span class="count">18</span>
+        </button>
+      </div>
+
+      <div class="rail-footer">
+        <div class="rail-heading" style="padding-top:0">Customizations</div>
+        <button class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2l6 4v8H2V6z"/></svg>
+          Overview
+        </button>
+        <button class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 2v3M10 2v3M4 5h8v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3z"/></svg>
+          Plugins
+        </button>
+        <button class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 7h6M5 10h3"/></svg>
+          MCP Servers
+          <span class="count">3</span>
+        </button>
+        <button class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2l1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.4 4.3 13.5l.8-4.2L2 6.4l4.2-.5z"/></svg>
+          Skills
+          <span class="count">20</span>
+        </button>
+        <button class="rail-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2" width="11" height="12" rx="1.5"/><path d="M5 5.5h6M5 8h6M5 10.5h4"/></svg>
+          Instructions
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================== Centre ===================== -->
+    <div class="main">
+
+      <!-- Empty state -->
+      <div class="empty" id="empty-state">
+        <h1>What are we building, Soumya?</h1>
+        <div class="composer-wrap">
+          <div class="composer">
+            <div class="chips">
+              <span class="chip">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 13h4"/></svg>
+                This Computer
+              </span>
+              <span class="chip">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3h4l1 1.5h8V13H1.5z" opacity=".85"/></svg>
+                M.I.T.R.A.M
+              </span>
+              <span class="chip">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><circle cx="12" cy="6" r="1.6"/><path d="M4 5.6v4.8M5.6 4h3.6a2 2 0 0 1 2 2v.3"/></svg>
+                master
+              </span>
+            </div>
+            <div class="composer-box">
+              <div class="composer-input">Pitch your idea</div>
+              <div class="composer-bar">
+                <button title="Attach"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg></button>
+                <button>Interactive</button>
+                <button>Manual permissions</button>
+                <span class="spacer"></span>
+                <button>claude-sonnet-4-6</button>
+                <button class="send" title="Send"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active conversation -->
+      <div class="transcript hidden" id="active-state">
+        <div class="column">
+          <div class="msg">
+            <div class="msg-user">The composer logic is tangled in the component. Can you pull the pure parts into core and tell me what you find?</div>
+          </div>
+
+          <div class="msg">
+            <div class="msg-role">Thinking · 48s</div>
+            <div class="card">The mention parsing, the attachment limits and the send gating are all pure — they only need the text and the caret. The image resizing is not: it needs a canvas, so it stays in the component.</div>
+          </div>
+
+          <div class="msg">
+            <div class="card">
+              <div class="head">
+                <span class="name">read_file</span>
+                <span class="badge">read-only</span>
+                <span style="flex:1"></span>
+                <span class="ok">✓</span>
+              </div>
+            </div>
+            <div class="card">
+              <div class="head">
+                <span class="name">npm test -- composerInput</span>
+                <span style="flex:1"></span>
+                <span class="ok">✓ 36 passed</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="msg">
+            <div class="msg-role">Assistant</div>
+            <p>I pulled the pure logic into <code>core/protocol/composerInput.ts</code> and left everything that needs the DOM where it was. The one that would have bitten us:</p>
+            <div class="code-head">
+              <span>ts</span>
+              <span class="spacer"></span>
+              <button class="cap-insert">Insert at cursor</button>
+              <button>Copy</button>
+            </div>
+            <pre>return {
+  kind: <span style="color:var(--vscode-terminal-ansiGreen)">'message'</span>,
+  text: trimmed,
+  <span style="color:var(--vscode-descriptionForeground)">// A mention the text no longer contains was deleted on purpose.</span>
+  mentions: mentions.filter((m) =&gt; trimmed.includes(`@${m}`)),
+};</pre>
+            <p style="margin-top:12px">All four findings are pinned by tests, and the mutation check catches each one.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer-wrap hidden" id="active-composer">
+        <div class="composer">
+          <div class="composer-box">
+            <div class="composer-input">Reply, or ask for a change…</div>
+            <div class="composer-bar">
+              <button title="Attach"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg></button>
+              <button>Interactive</button>
+              <span class="spacer"></span>
+              <button>claude-sonnet-4-6</button>
+              <button class="send" title="Send"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== Right panel ===================== -->
+    <div class="panel">
+      <div class="tabs">
+        <button class="tab active">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5h7L13 5v8.5H3z"/><path d="M6 8h4M8 6v4"/></svg>
+          Changes <span class="badge">4</span>
+        </button>
+        <button class="tab">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5h6L13 6v7.5H3z"/></svg>
+          Files
+        </button>
+      </div>
+
+      <div class="panel-scroll">
+        <button class="file-row">
+          <span class="kind k-created">A</span>
+          <span class="path">core/protocol/composerInput.ts</span>
+          <span class="stat added">+164</span>
+        </button>
+        <button class="file-row">
+          <span class="kind k-modified">M</span>
+          <span class="path">ui/components/Composer.tsx</span>
+          <span class="stat added">+18</span>
+          <span class="stat removed">−34</span>
+        </button>
+        <button class="file-row">
+          <span class="kind k-created">A</span>
+          <span class="path">test/composerInput.test.ts</span>
+          <span class="stat added">+212</span>
+        </button>
+        <button class="file-row">
+          <span class="kind k-deleted">D</span>
+          <span class="path">ui/legacyComposer.ts</span>
+          <span class="stat removed">−47</span>
+        </button>
+
+        <div class="panel-section">Processes</div>
+        <div class="proc">
+          <div class="cmd"><span class="dot run"></span> npm run dev</div>
+          <div class="sub">running · 12 min</div>
+          <div class="row">
+            <button>Stop</button>
+            <button>Restart</button>
+            <button class="cap-terminal">Open in terminal</button>
+          </div>
+        </div>
+        <div class="proc">
+          <div class="cmd"><span class="dot done"></span> npm run typecheck</div>
+          <div class="sub">exited 0 · 38 min ago</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== Bottom dock ===================== -->
+    <!--
+      Output, not a terminal. The distinction is the whole design question and is argued in the
+      README: this pane shows what a process the *agent* started is printing, fed by the same
+      ProcessManager events the extension's pseudoterminal already uses. Nothing is typed into it.
+
+      The Terminal tab below only appears with ?pty=1, because an interactive shell needs node-pty
+      and that is a decision, not a detail. Showing it greyed out would break the rule the rest of
+      this mockup follows: what the host cannot do is absent, not disabled.
+    -->
+    <div class="dock hidden" id="dock">
+      <div class="dock-tabs">
+        <button class="dock-tab active">Output</button>
+        <button class="dock-tab pty-only">Terminal</button>
+        <span class="spacer"></span>
+        <span class="actions">
+          <button title="Scroll to bottom"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3v8M4.5 7.5L8 11l3.5-3.5"/></svg></button>
+          <button title="Clear"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 5h10M6.5 5V3.5h3V5M5 5l.7 8.5h4.6L11 5"/></svg></button>
+          <button id="dock-close" title="Close panel"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </span>
+      </div>
+
+      <!--
+        A chat can have eight processes running at once, so the pane needs to say which one it is
+        showing. The ids are p1, p2… — the same names the agent uses in its own tool calls, so the
+        two vocabularies stay identical.
+      -->
+      <div class="dock-picker">
+        <button class="proc-chip active"><span class="dot run"></span> npm run dev <span class="id">p1</span></button>
+        <button class="proc-chip"><span class="dot done"></span> npm run typecheck <span class="id">p2</span></button>
+        <span class="spacer"></span>
+        <span class="exit">running · 12 min</span>
+      </div>
+
+      <pre class="dock-pane" id="dock-pane"><span class="dim">$ npm run dev</span>
+
+<span class="c">VITE v5.4.11</span>  ready in <span class="g">412 ms</span>
+
+  ➜  Local:   <span class="c">http://localhost:5173/</span>
+  ➜  press <span class="dim">h + enter</span> to show help
+
+<span class="dim">12:04:18</span> <span class="g">[vite]</span> hmr update /src/components/Composer.tsx
+<span class="dim">12:04:31</span> <span class="g">[vite]</span> hmr update /src/styles.css
+<span class="dim">12:05:02</span> <span class="y">[vite]</span> page reload src/main.tsx</pre>
+
+      <!-- Only with ?pty=1: a real shell takes typed input, so it draws a prompt. -->
+      <div class="dock-prompt pty-only hidden" id="dock-prompt">
+        <span class="g">~/M.I.T.R.A.M</span>
+        <span>$</span>
+        <span class="caret"></span>
+      </div>
+    </div>
+
+    <!-- ===================== Status bar ===================== -->
+    <div class="statusbar">
+      <span class="item">
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><circle cx="12" cy="6" r="1.6"/><path d="M4 5.6v4.8M5.6 4h3.6a2 2 0 0 1 2 2v.3"/></svg>
+        master
+      </span>
+      <span class="item"><span class="dot run"></span> 1 process</span>
+      <span class="spacer"></span>
+      <span class="item">claude-sonnet-4-6</span>
+      <span class="item">
+        48.3k / 200k
+        <span class="meter"><span></span></span>
+      </span>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+
+    const theme = params.get('theme') ?? 'system';
+    if (theme !== 'system') document.body.className = `vscode-${theme}`;
+
+    // The active conversation and the empty state are the same window in two moments.
+    if (params.get('state') === 'active') {
+      document.getElementById('empty-state').classList.add('hidden');
+      document.getElementById('active-state').classList.remove('hidden');
+      document.getElementById('active-composer').classList.remove('hidden');
+    }
+
+    // Capability gating, exactly as 10.22 defines it: what the host cannot do is absent, not
+    // disabled. A desktop host today sends {}, so these disappear.
+    if (params.get('caps') === 'none') {
+      for (const el of document.querySelectorAll('.cap-insert, .cap-terminal')) el.remove();
+      for (const el of document.querySelectorAll('.file-row')) {
+        el.style.cursor = 'default';
+        el.style.pointerEvents = 'none';
+      }
+    }
+
+    // The dock is a row in the grid, so a closed one costs no height rather than being hidden
+    // behind the transcript.
+    if (params.get('dock') === 'output') document.getElementById('dock').classList.remove('hidden');
+    document.getElementById('dock-close').onclick = () =>
+      document.getElementById('dock').classList.add('hidden');
+
+    // The interactive terminal is absent until it is built, for the same reason "Open in terminal"
+    // is absent when the host cannot do it. node-pty is a native dependency and a real decision;
+    // a greyed-out tab would promise something the app has no way to deliver.
+    if (params.get('pty') === '1') {
+      document.getElementById('dock-prompt').classList.remove('hidden');
+    } else {
+      for (const el of document.querySelectorAll('.pty-only')) el.remove();
+    }
+
+    // The folder menu. One folder per window, so this opens or focuses windows — it never
+    // re-points the window you are in.
+    const menu = document.getElementById('workspace-menu');
+    if (params.get('menu') === 'workspace') menu.classList.remove('hidden');
+    document.querySelector('.workspace-pill').onclick = () => menu.classList.toggle('hidden');
+
+    // The output pane follows a running process, so it opens scrolled to the newest line.
+    const pane = document.getElementById('dock-pane');
+    if (pane) pane.scrollTop = pane.scrollHeight;
+  </script>
+</body>
+</html>

@@ -9,7 +9,7 @@
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { AnthropicProvider } from '../../src/providers/AnthropicProvider';
+import { AnthropicProvider } from '@mitram/core/providers/AnthropicProvider';
 import { TaskResult, runTask } from './runTask';
 import { tasks } from './tasks';
 

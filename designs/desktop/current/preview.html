@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!--
+    The standalone theme first, then the bundle's own stylesheet — exactly the order an Electron
+    window will link them in. Reversing them would let the app's rules lose to the theme's.
+  -->
+  <link rel="stylesheet" href="../../../packages/ui/dist/assets/standalone.css" />
+  <link rel="stylesheet" href="../../../packages/ui/dist/assets/index.css" />
+  <title>M.I.T.R.A.M — desktop design preview</title>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!--
+    A fake host, so the real renderer runs in a plain browser.
+
+    This previews the SHIPPED bundle, not a copy of it: nothing here is a mock-up of the UI. The
+    bundle calls acquireVsCodeApi() at startup, so it is stubbed below before the module loads —
+    a classic script runs before a deferred module — and host messages are delivered with
+    window.postMessage, which createWebviewTransport already listens for. That is why no source
+    file needs a line changed to produce these screenshots.
+
+      ?theme=dark|light|high-contrast|high-contrast-light|system   (default: system)
+      ?caps=all|none                                               (default: all)
+
+    `caps=none` is what the Electron window actually looks like today, since EditorPort's four
+    remaining methods and all of SystemPort are unimplemented outside VS Code. `caps=all` is the
+    editor's view. Comparing the two is the point of the capability flags from 10.22.
+  -->
+  <script>
+    const params = new URLSearchParams(location.search);
+    const theme = params.get('theme') ?? 'system';
+    if (theme !== 'system') document.body.className = `vscode-${theme}`;
+
+    const capabilities =
+      params.get('caps') === 'none'
+        ? {}
+        : { insertAtCursor: true, openFile: true, openInTerminal: true, showDiff: true };
+
+    // Everything the renderer sent us, so the harness can be checked rather than assumed.
+    const sent = [];
+    window.__sent = sent;
+    window.acquireVsCodeApi = () => ({
+      postMessage(message) {
+        sent.push(message);
+        // The renderer announces itself once it has mounted; that is the cue to fill it.
+        if (message.type === 'ready') queueMicrotask(populate);
+      },
+    });
+
+    const t = (mins) => Date.now() - mins * 60_000;
+
+    function populate() {
+      const send = (m) => window.postMessage(m, '*');
+
+      // Capabilities go first, exactly as ChatViewProvider.init() sends them: before any content,
+      // so nothing renders with the wrong buttons and then pops.
+      send({ type: 'capabilities', capabilities });
+      send({ type: 'modelInfo', model: 'claude-sonnet-4-6' });
+      send({ type: 'displaySettings', collapseToolCalls: false, agenticMode: true, autoApproveAll: false });
+      send({ type: 'contextInfo', file: 'packages/core/protocol/chatState.ts', hasSelection: true, hasWorkspace: true });
+      send({
+        type: 'sessions',
+        activeId: 's1',
+        list: [
+          { id: 's1', title: 'Capability flags for the desktop host', updatedAt: t(2) },
+          { id: 's2', title: 'Standalone theme for the Electron window', updatedAt: t(95) },
+          { id: 's3', title: 'Move the chat state machine into core', updatedAt: t(400) },
+        ],
+      });
+
+      send({
+        type: 'loadMessages',
+        messages: [
+          {
+            role: 'user',
+            text: 'The composer logic is tangled in the component. Can you pull the pure parts into core and tell me what you find?',
+          },
+          {
+            role: 'retrieved',
+            files: [
+              { path: 'packages/ui/src/components/Composer.tsx', startLine: 1, endLine: 120 },
+              { path: 'packages/core/protocol/slashCommands.ts', startLine: 1, endLine: 48 },
+            ],
+          },
+          {
+            role: 'thinking',
+            text: 'The mention parsing, the attachment limits and the send gating are all pure — they only need the text and the caret. The image resizing is not: it needs a canvas, so it stays in the component.',
+            startedAt: t(9),
+            endedAt: t(8),
+          },
+          {
+            role: 'tool',
+            id: 'c1',
+            name: 'read_file',
+            summary: 'Read packages/ui/src/components/Composer.tsx',
+            detail: '523 lines',
+            status: 'done',
+            badge: 'read-only',
+          },
+          {
+            role: 'tool',
+            id: 'c2',
+            name: 'run_command',
+            summary: 'npm test -- composerInput',
+            status: 'done',
+            output: '✓ test/composerInput.test.ts (36 tests) 41ms\n\n Test Files  1 passed (1)\n      Tests  36 passed (36)',
+            allowRule: { label: 'npm test *', usesShell: false },
+          },
+          {
+            role: 'assistant',
+            text: [
+              "I pulled the pure logic into `core/protocol/composerInput.ts` and left everything that needs the DOM where it was. Four things worth flagging:",
+              '',
+              '1. **An `@` mid-word is not a mention.** The anchor is `(^|\\s)`, so `user@example.com` never opens the file menu.',
+              '2. **An oversized file is skipped, not fatal** — later, smaller attachments are still tried.',
+              '3. The menu cursor used `(i + step + n) % n`, which is `NaN` for an empty list.',
+              '4. A file mentioned and then deleted from the text must not be attached:',
+              '',
+              '```ts',
+              'return {',
+              "  kind: 'message',",
+              '  text: trimmed,',
+              '  // A mention the text no longer contains was deleted on purpose.',
+              "  mentions: mentions.filter((m) => trimmed.includes(`@${m}`)),",
+              '};',
+              '```',
+              '',
+              'All four are pinned by tests, and the mutation check catches each one.',
+            ].join('\n'),
+          },
+        ],
+      });
+
+      send({
+        type: 'chatChanges',
+        files: [
+          { path: 'packages/core/protocol/composerInput.ts', kind: 'created', added: 164, removed: 0, revertible: true },
+          { path: 'packages/ui/src/components/Composer.tsx', kind: 'modified', added: 18, removed: 34, revertible: true },
+          { path: 'test/composerInput.test.ts', kind: 'created', added: 212, removed: 0, revertible: true },
+          { path: 'packages/ui/src/legacyComposer.ts', kind: 'deleted', added: 0, removed: 47, revertible: true },
+        ],
+      });
+
+      send({
+        type: 'processes',
+        list: [
+          { id: 'p1', command: 'npm run dev', status: 'running', exitCode: null, startedAt: t(12), chat: 'Capability flags', mine: true },
+          { id: 'p2', command: 'npm run typecheck -- --watch', status: 'exited', exitCode: 0, startedAt: t(40), endedAt: t(38), chat: 'Standalone theme', mine: false },
+        ],
+      });
+
+      send({
+        type: 'usage',
+        contextTokens: 48_300,
+        outputTokens: 2_140,
+        cacheReadTokens: 31_000,
+        cacheWriteTokens: 4_200,
+        contextWindow: 200_000,
+      });
+
+      send({ type: 'streamEnd' });
+    }
+  </script>
+  <script type="module" src="../../../packages/ui/dist/assets/index.js"></script>
+</body>
+</html>

@@ -2,12 +2,13 @@
   "name": "mitram",
   "displayName": "M.I.T.R.A.M",
   "description": "A standalone AI coding agent with chat and tool use.",
-  "version": "0.1.0",
+  "version": "0.10.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/soumya-ranjan-000/M.I.T.R.A.M.git"
   },
   "publisher": "mitram",
+  "license": "MIT",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -47,6 +48,10 @@
         "title": "M.I.T.R.A.M: New Chat"
       },
       {
+        "command": "mitram.manageAllowedCommands",
+        "title": "M.I.T.R.A.M: Manage Always-Allowed Commands"
+      },
+      {
         "command": "mitram.setApiKey",
         "title": "M.I.T.R.A.M: Set API Key"
       },
@@ -55,8 +60,24 @@
         "title": "M.I.T.R.A.M: Clear API Key"
       },
       {
+        "command": "mitram.setOpenAIApiKey",
+        "title": "M.I.T.R.A.M: Set OpenAI API Key"
+      },
+      {
+        "command": "mitram.clearOpenAIApiKey",
+        "title": "M.I.T.R.A.M: Clear OpenAI API Key"
+      },
+      {
         "command": "mitram.initProjectInstructions",
         "title": "M.I.T.R.A.M: Create Project Instructions (MITRAM.md)"
+      },
+      {
+        "command": "mitram.setVoiceApiKey",
+        "title": "M.I.T.R.A.M: Set Voice API Key"
+      },
+      {
+        "command": "mitram.clearVoiceApiKey",
+        "title": "M.I.T.R.A.M: Clear Voice API Key"
       },
       {
         "command": "mitram.showLogs",
@@ -71,14 +92,34 @@
       "title": "M.I.T.R.A.M",
       "properties": {
         "mitram.endpoint": {
+          "scope": "application",
           "type": "string",
           "default": "",
-          "description": "Azure AI Foundry endpoint for Claude, e.g. https://<resource>.services.ai.azure.com/anthropic/"
+          "description": "Azure AI Foundry endpoint for Claude, e.g. https://<resource>.services.ai.azure.com/anthropic/. Read from user settings only, so a repository cannot send your API key elsewhere."
         },
         "mitram.model": {
           "type": "string",
           "default": "claude-opus-5-5",
           "description": "Model or deployment name on your Foundry resource."
+        },
+        "mitram.openai.endpoint": {
+          "scope": "application",
+          "type": "string",
+          "default": "",
+          "markdownDescription": "An OpenAI-compatible endpoint for GPT and other non-Claude models: your Azure OpenAI resource, such as `https://<resource>.openai.azure.com/`, or a base URL such as `https://api.openai.com/v1`. The models in `mitram.openai.models` are sent here; if `mitram.endpoint` is empty, every model is. Must use https unless it is on this machine. Read from user settings only, so a repository cannot send your API key elsewhere. Set the key with **M.I.T.R.A.M: Set OpenAI API Key**."
+        },
+        "mitram.openai.models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Models served by `mitram.openai.endpoint`: on Azure OpenAI, your deployment names, such as `gpt-5.6-sol`. They appear in the model picker, and choosing one sends the chat to that endpoint."
+        },
+        "mitram.openai.apiVersion": {
+          "type": "string",
+          "default": "2024-12-01-preview",
+          "markdownDescription": "The `api-version` sent to an Azure OpenAI resource. Not used with an `/openai/v1` URL or with other OpenAI-compatible servers."
         },
         "mitram.maxTokens": {
           "type": "number",
@@ -90,12 +131,20 @@
           "default": 60,
           "description": "Maximum model/tool steps for one message. When reached, the agent pauses and offers a Continue button."
         },
+        "mitram.skipApprovalPrompts": {
+          "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Skip approval prompts for file edits, file creation and commands. Commands blocked by M.I.T.R.A.M's safety policy remain blocked. Read from user settings only. Off by default."
+        },
         "mitram.autoApproveEdits": {
+          "scope": "application",
           "type": "boolean",
           "default": false,
           "markdownDescription": "Apply `edit_file` and `create_file` without asking. Use **Revert changes** to undo a turn. Off by default."
         },
         "mitram.autoApproveSafeCommands": {
+          "scope": "application",
           "type": "boolean",
           "default": false,
           "markdownDescription": "Run a tiny set of read-only commands (`pwd`, `ls`, `git status/diff/log/show`) without asking. Every other command always asks. Off by default."
@@ -123,13 +172,19 @@
           "default": true,
           "description": "Send open tabs, the git branch and diff summary, and current errors with each message."
         },
+        "mitram.retrieveContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "Before each message, search the workspace locally for code related to it and attach the best matches: a short list of files and line ranges, and excerpts from the top two. Adds up to about 1,400 tokens, and only when the match is confident."
+        },
         "mitram.autoApproveCommands": {
+          "scope": "application",
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Commands that run without asking. Each entry is a regular expression that must match the **whole** command, e.g. `npm test`, `python3? hello\\\\.py` or `npm run (lint|build)`. Commands containing `;`, `&`, `|`, `>`, `<`, backticks or `$(` always ask, and blocked commands stay blocked."
+          "markdownDescription": "Commands that run without asking in every workspace. Each entry is a regular expression that must match the **whole** command, e.g. `npm test`, `python3? hello\\\\.py` or `npm run (lint|build)`. Commands containing `;`, `&`, `|`, `>`, `<`, backticks or `$(` always ask, and blocked commands stay blocked. For one project, choose **Always allow** on a command's approval card instead, and review those with `/permissions`. Only user settings count here, so a repository cannot set this."
         },
         "mitram.models": {
           "type": "array",
@@ -143,6 +198,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show the model's reasoning summary while it works. If your deployment doesn't support it, M.I.T.R.A.M falls back automatically."
+        },
+        "mitram.collapseToolCalls": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep long tasks readable: everything the agent did and said before its latest message is folded into one line, such as \"Read 3 files, ran 2 commands · 2 messages\", and each run of tool calls and reasoning into another. While it works you see its latest message and what is running; when it is done, its answer. Approval prompts always stay visible. Click a line to see everything."
         },
         "mitram.maxRunMinutes": {
           "type": "number",
@@ -158,6 +218,184 @@
           "type": "boolean",
           "default": true,
           "description": "When a long conversation nears the context limit, replace the oldest part with a short model-written summary instead of dropping it. Uses one extra model request."
+        },
+        "mitram.subagents": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Let the agent hand self-contained tasks to sub-agents that work in parallel, each with its own context, and report back. Sub-agents follow the same approval settings and safety rules, and in plan mode they can only read."
+        },
+        "mitram.maxConcurrentRuns": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 8,
+          "markdownDescription": "How many chats may have the agent working at the same time. A chat keeps working when you start a new one or switch to another; past this number, a chat waits for another to finish. Each one makes its own model requests and shares your deployment's rate limit."
+        },
+        "mitram.maxParallelSubagents": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 8,
+          "markdownDescription": "How many sub-agents may work at the same time; more wait their turn. Each one makes its own model requests, so a higher number finishes sooner but uses your deployment's rate limit faster."
+        },
+        "mitram.mcpServers": {
+          "scope": "application",
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string",
+                "description": "Local server: the executable to run, e.g. \"npx\"."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Arguments for the command."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables for the server process. Use ${env:NAME} to take a value from your own environment."
+              },
+              "url": {
+                "type": "string",
+                "description": "Remote server endpoint. Must use https, unless it points at localhost."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Extra HTTP headers for a remote server."
+              },
+              "transport": {
+                "type": "string",
+                "enum": [
+                  "stdio",
+                  "http",
+                  "sse"
+                ],
+                "description": "Usually inferred: \"stdio\" for a command, \"sse\" for a URL ending in /sse, \"http\" otherwise."
+              },
+              "auth": {
+                "type": "object",
+                "description": "How this server's API key is sent. The key itself is kept in VS Code's secret storage, never here.",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "header",
+                      "env",
+                      "oauth"
+                    ],
+                    "description": "Send the key as an HTTP header (remote) or an environment variable (local), or \"oauth\" to sign in through your browser (remote servers only; no name or key needed)."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The header or variable name, e.g. \"Authorization\" or \"GITHUB_TOKEN\"."
+                  },
+                  "format": {
+                    "type": "string",
+                    "description": "Template for the value, with {key} standing for the secret, e.g. \"Bearer {key}\"."
+                  }
+                }
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true,
+                "description": "Turn this server off without removing it."
+              }
+            }
+          },
+          "markdownDescription": "MCP servers whose tools the agent may use, as a map of name to settings. Manage these from the **MCP servers** panel in the chat view, or edit them here. API keys are stored in VS Code's secret storage, never in this file. Read from user settings only, so a repository cannot make M.I.T.R.A.M start a process."
+        },
+        "mitram.blockedMcpTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Regular expressions matched against full MCP tool names (`mcp__<server>__<tool>`). A matching tool is blocked without asking, e.g. `mcp__.*__delete_.*`."
+        },
+        "mitram.autoApproveMcpReads": {
+          "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Run MCP tools the server marks as read-only without asking. The hint comes from the server itself, so leave this off unless you trust every server you have configured. Off by default."
+        },
+        "mitram.agenticMode": {
+          "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Agentic mode: run MCP tools without asking, except calls that look destructive. A call still asks when the tool's name says it deletes, removes, publishes, pushes, merges, deploys, sends, uploads or pays; when it runs code it is given (such as `browser_evaluate`); when a query tool is given SQL that changes data; or when it clicks something described as deleting, paying or placing an order. This is judged from names and arguments, not a guarantee. `mitram.blockedMcpTools` still applies. Toggle it with the **Agentic** button next to **Plan**. Read from user settings only. Off by default."
+        },
+        "mitram.autoApproveAll": {
+          "scope": "application",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Never ask for approval before a tool call: file edits, commands, background processes and MCP tools all run at once. Commands blocked by M.I.T.R.A.M's safety policy, `mitram.blockedCommandPatterns` and `mitram.blockedMcpTools` stay blocked. Turning it on also approves prompts already waiting. Toggle it with the **Auto-approve** button next to **Plan**. Read from user settings only. Off by default."
+        },
+        "mitram.notifications": {
+          "type": "string",
+          "enum": [
+            "whenAway",
+            "always",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Desktop notification when VS Code is not in front, for an approval request, a finished run, a pause or an error. A VS Code message if the window is in front but the chat is hidden.",
+            "Always raise a desktop notification, even while you are looking at the chat.",
+            "No notifications."
+          ],
+          "default": "whenAway",
+          "markdownDescription": "When to show an operating system notification, so you know the agent needs you while you are in another window. Works on Windows, macOS and Linux (Linux needs `notify-send`). The text is the action's one-line summary, e.g. `Run npm test`. When VS Code runs on a remote machine, VS Code messages are used instead."
+        },
+        "mitram.voice.provider": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "endpoint"
+          ],
+          "enumDescriptions": [
+            "Your browser's own speech recognition (Chrome, Edge or Safari). Nothing to set up, but the browser vendor's service hears the audio.",
+            "Record in the browser and send the audio to the transcription endpoint below (OpenAI, Azure OpenAI, Groq, or a local Whisper server). Works in any browser."
+          ],
+          "default": "browser",
+          "description": "How speech is turned into text for voice prompts. Audio never goes through VS Code's webview, which cannot use a microphone: a small page opens in your browser to listen."
+        },
+        "mitram.voice.endpoint": {
+          "scope": "application",
+          "type": "string",
+          "default": "",
+          "markdownDescription": "OpenAI-compatible transcription endpoint, used when `mitram.voice.provider` is `endpoint`: a full URL such as `https://api.openai.com/v1/audio/transcriptions`, or a base URL such as `http://localhost:8000/v1`. Must use https unless it is on this machine. Read from user settings only, so a repository cannot send your audio elsewhere. Set the key with **M.I.T.R.A.M: Set Voice API Key**."
+        },
+        "mitram.voice.model": {
+          "type": "string",
+          "default": "whisper-1",
+          "description": "Transcription model, or the deployment name on Azure OpenAI."
+        },
+        "mitram.voice.compactWindow": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the voice page as a small window with no tabs or address bar, when Chrome, Edge, Brave or Chromium is installed. Otherwise, or when off, it opens in your default browser."
+        },
+        "mitram.voice.language": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Language to listen for, such as `en-US` (browser) or `en` (endpoint). Empty uses the browser's language."
+        },
+        "mitram.mcpToolLimit": {
+          "type": "number",
+          "default": 60,
+          "minimum": 1,
+          "maximum": 200,
+          "markdownDescription": "Largest number of MCP tools offered to the model at once. Tool definitions cost tokens on every request, so extra tools beyond this are dropped and listed in the log."
         }
       }
     },
@@ -169,22 +407,33 @@
       }
     ]
   },
+  "workspaces": [
+    "packages/core",
+    "packages/ui",
+    "packages/desktop"
+  ],
   "scripts": {
     "build:ext": "node esbuild.js",
-    "build:ui": "npm --prefix webview-ui run build",
+    "build:ui": "npm --workspace @mitram/ui run build",
     "build": "npm run build:ext && npm run build:ui",
     "watch:ext": "node esbuild.js --watch",
-    "watch:ui": "npm --prefix webview-ui run watch",
-    "typecheck": "tsc --noEmit",
+    "watch:ui": "npm --workspace @mitram/ui run watch",
+    "typecheck": "tsc --noEmit && npm run typecheck:core && npm --workspace @mitram/ui run typecheck",
+    "typecheck:core": "tsc --noEmit --project packages/core/tsconfig.json",
     "test": "vitest run",
-    "install:all": "npm install && npm --prefix webview-ui install",
+    "install:all": "npm install",
     "eval:build": "esbuild test/evals/run.ts --bundle --platform=node --target=node20 --outfile=dist/evals.js --log-level=warning",
     "eval": "npm run eval:build && node dist/evals.js",
+    "bench:retrieval": "esbuild test/retrieval/bench.ts --bundle --platform=node --target=node20 --outfile=dist/retrieval-bench.js --log-level=warning && node --expose-gc dist/retrieval-bench.js",
     "test:coverage": "vitest run --coverage",
-    "build:prod": "node esbuild.js --production && npm --prefix webview-ui run build",
+    "smoke:mcp": "esbuild scripts/mcp-smoke.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/mcp-smoke.js --log-level=warning && node dist/mcp-smoke.js",
+    "smoke:mcp:playwright": "esbuild scripts/mcp-smoke-playwright.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/mcp-smoke-playwright.js --log-level=warning && node dist/mcp-smoke-playwright.js",
+    "build:prod": "node esbuild.js --production && npm --workspace @mitram/ui run build",
     "vscode:prepublish": "npm run build:prod",
-    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license",
-    "dev": "node scripts/dev.js"
+    "package": "vsce package --no-dependencies",
+    "dev": "node scripts/dev.js",
+    "dev:desktop": "npm run build:ui && npm --workspace @mitram/desktop run start",
+    "package:desktop": "npm run build:ui && npm --workspace @mitram/desktop run package"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
@@ -197,7 +446,8 @@
   },
   "dependencies": {
     "@anthropic-ai/foundry-sdk": "^0.6.0",
-    "@anthropic-ai/sdk": "^0.135.0"
+    "@anthropic-ai/sdk": "^0.135.0",
+    "@modelcontextprotocol/sdk": "^1.32.1"
   },
   "icon": "media/icon.png",
   "keywords": [

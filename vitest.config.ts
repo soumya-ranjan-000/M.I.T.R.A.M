@@ -1,13 +1,24 @@
+import * as path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    // Mirrors "paths" in tsconfig.base.json. Vitest resolves modules itself, so the alias has
+    // to be repeated here; keep the two in step.
+    alias: {
+      '@mitram/core': path.resolve(__dirname, 'packages/core'),
+      '@mitram/ui': path.resolve(__dirname, 'packages/ui/src'),
+    },
+  },
   test: {
-    include: ['test/**/*.test.ts'],
+    // UI tests live beside the UI, not in test/: the root tsconfig has no DOM lib, so a test
+    // that touches the renderer cannot be type-checked from there.
+    include: ['test/**/*.test.ts', 'packages/ui/src/**/*.test.ts'],
     coverage: {
       provider: 'v8',
-      // Code that needs a running VS Code (vscode API) is covered by manual testing instead.
-      include: ['src/safety/**', 'src/tools/**', 'src/agent/**', 'src/providers/**', 'src/storage/sessions.ts', 'src/logging.ts', 'src/webview/protocol.ts', 'src/webview/displayReducer.ts', 'src/webview/slashCommands.ts'],
-      exclude: ['src/tools/vscodeHost.ts', 'src/agent/gatherContext.ts', 'src/agent/gatherEnvironment.ts'],
+      // The whole core package is host-independent, so all of it is testable. Code that needs a
+      // running VS Code lives in src/ and is covered by manual testing instead.
+      include: ['packages/core/**'],
       reporter: ['text'],
     },
   },

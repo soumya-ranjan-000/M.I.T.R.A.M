@@ -2,10 +2,10 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDefaultRegistry } from '../src/tools';
-import { nodeFilePort } from '../src/tools/NodeFilePort';
-import { ToolContext } from '../src/tools/Tool';
-import { globToRegExp } from '../src/tools/walk';
+import { createDefaultRegistry } from '@mitram/core/tools';
+import { nodeFilePort } from '@mitram/core/tools/NodeFilePort';
+import { ToolContext } from '@mitram/core/tools/Tool';
+import { globToRegExp } from '@mitram/core/tools/walk';
 
 let tmp: string;
 let root: string;
@@ -120,6 +120,24 @@ describe('edit_file / create_file', () => {
 });
 
 describe('run_command', () => {
+  const preview = (command: unknown) => registry.get('run_command')!.preview({ command });
+
+  it('shows a short command on one line only', () => {
+    expect(preview('npm test')).toEqual({ summary: 'Run: npm test', detail: undefined });
+  });
+
+  it('shows the whole of a long or multi-line command, so it can be read before approving', () => {
+    const long = 'npx vitest run test/tools.test.ts --reporter=verbose';
+    expect(preview(long)).toEqual({ summary: `Run: ${long}`, detail: long });
+
+    const script = "cat > /tmp/t.js <<'EOF'\nconst fs = require('fs');\nEOF\nnode /tmp/t.js";
+    expect(preview(script)).toEqual({ summary: "Run: cat > /tmp/t.js <<'EOF' …", detail: script });
+  });
+
+  it('previews malformed input without throwing', () => {
+    expect(registry.get('run_command')!.preview(null).summary).toBe('Run: ');
+  });
+
   it('captures output and exit code in the workspace root', async () => {
     const out = await run('run_command', { command: 'echo hi && pwd' });
     expect(out).toContain('exit code 0');
@@ -146,15 +164,22 @@ describe('run_command', () => {
     setTimeout(() => ac.abort(), 200);
     await expect(p).rejects.toThrow(/Cancelled/);
   });
+
+  it('reports output while the command is still running', async () => {
+    const seen: string[] = [];
+    const out = await run('run_command', { command: 'echo first; sleep 1; echo second' }, { ...ctx(), progress: (o) => seen.push(o) });
+    expect(seen[0]).toBe('first\n');
+    expect(out).toMatch(/first\nsecond/);
+  });
 });
 
 describe('registry', () => {
   it('exposes every tool definition and marks mutating tools for approval', () => {
     const names = registry.definitions().map((d) => d.name).sort();
     expect(names).toEqual(
-      ['create_file', 'edit_file', 'find_files', 'get_diagnostics', 'list_dir', 'read_file', 'run_command', 'search_files', 'update_board'],
+      ['create_file', 'edit_file', 'find_files', 'get_diagnostics', 'list_dir', 'list_processes', 'read_file', 'read_process_output', 'restart_process', 'run_command', 'search_files', 'stop_process', 'update_board', 'write_process_input'],
     );
-    for (const n of ['edit_file', 'create_file', 'run_command']) expect(registry.get(n)!.requiresApproval).toBe(true);
+    for (const n of ['edit_file', 'create_file', 'run_command', 'restart_process', 'write_process_input']) expect(registry.get(n)!.requiresApproval).toBe(true);
     for (const n of ['read_file', 'list_dir', 'search_files', 'find_files', 'get_diagnostics', 'update_board']) {
       expect(registry.get(n)!.requiresApproval).toBe(false);
     }
@@ -164,11 +189,17 @@ describe('registry', () => {
 describe('registry.readOnly (plan mode)', () => {
   it('keeps only tools that never change anything', () => {
     const ro = registry.readOnly();
-    expect(ro.definitions().map((d) => d.name).sort()).toEqual(['find_files', 'get_diagnostics', 'list_dir', 'read_file', 'search_files', 'update_board']);
+    expect(ro.definitions().map((d) => d.name).sort()).toEqual(
+      ['find_files', 'get_diagnostics', 'list_dir', 'list_processes', 'read_file', 'read_process_output', 'search_files', 'update_board'],
+    );
     expect(ro.get('edit_file')).toBeUndefined();
     expect(ro.get('create_file')).toBeUndefined();
     expect(ro.get('run_command')).toBeUndefined();
-    expect(registry.size).toBe(9); // the original is untouched
+    // Reading a log is fine in plan mode; stopping a process is not.
+    expect(ro.get('stop_process')).toBeUndefined();
+    expect(ro.get('restart_process')).toBeUndefined();
+    expect(ro.get('write_process_input')).toBeUndefined();
+    expect(registry.size).toBe(14); // the original is untouched
   });
 });
 
