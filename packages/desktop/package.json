@@ -3,7 +3,7 @@
   "//productName": "What the user sees: menus, the window title, the About item. Electron prefers this over `name`, which is an npm scope and would otherwise be shown as 'About @mitram/desktop'. electron-builder.yml sets the same string, but only for packaged builds.",
   "productName": "M.I.T.R.A.M",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.10.0",
   "//author": "electron-builder warns without this, and the `deb` target fails outright: a Debian package must name a maintainer. Taken from the LICENSE rather than invented.",
   "author": {
     "name": "soumya-ranjan-000",
