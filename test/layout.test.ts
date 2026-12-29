@@ -139,16 +139,38 @@ describe('the capped text column', () => {
 });
 
 describe('what the rail actually holds', () => {
-  it('has the three panels inside it, and the transcript outside', () => {
+  it('has its panels inside it, and the transcript outside', () => {
     const rail = app.slice(app.indexOf('<div className="app-rail">'), app.indexOf('</div>', app.indexOf('<div className="app-rail">')));
 
-    for (const panel of ['<BoardPanel', '<ProcessPanel', '<ChangedFilesPanel']) {
+    for (const panel of ['<BoardPanel', '<ChangedFilesPanel']) {
       expect(rail, `${panel} should be in the rail`).toContain(panel);
     }
+    // The processes panel is the exception: in a window it moves to the dock. It is still the
+    // rail's in a sidebar, which is what the next test pins down.
+    expect(rail, 'the processes panel is placed by host, not hardcoded here').toContain('processPanel');
+
     // The transcript and the composer stay in the main column; moving either into the rail would
     // put the conversation in a 360px strip.
     expect(rail).not.toContain('messages-wrap');
     expect(rail).not.toContain('<Composer');
+  });
+
+  it('shows the processes panel in exactly one place', () => {
+    // Built once and placed by host. Two `<ProcessPanel` elements would be two panels with two
+    // selections, and in a window both would be on screen at the same time.
+    expect(app.match(/<ProcessPanel/g), 'build the panel once').toHaveLength(1);
+    expect(app).toMatch(/\{!desktop && processPanel\}/);
+    expect(app).toMatch(/\{desktop && <div className="app-dock">\{processPanel\}<\/div>\}/);
+  });
+
+  it('hangs the dock below the body, so it spans the rail but not the sidebar', () => {
+    // After `.app-body` and before the status bar. The left rail is positioned inside `.app`'s
+    // padding, so a sibling here sits beside it rather than under it — which is the whole point
+    // of the dock being a row of the window rather than of the conversation column.
+    const dock = app.indexOf('className="app-dock"');
+    expect(dock, 'the dock should exist').toBeGreaterThan(-1);
+    expect(dock).toBeGreaterThan(app.indexOf('<div className="app-body">'));
+    expect(dock).toBeLessThan(app.indexOf('<StatusBar'));
   });
 
   it('keeps the rail inside the body, so the header spans the window', () => {

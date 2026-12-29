@@ -431,7 +431,9 @@
     "build:prod": "node esbuild.js --production && npm --workspace @mitram/ui run build",
     "vscode:prepublish": "npm run build:prod",
     "package": "vsce package --no-dependencies",
-    "dev": "node scripts/dev.js"
+    "dev": "node scripts/dev.js",
+    "dev:desktop": "npm run build:ui && npm --workspace @mitram/desktop run start",
+    "package:desktop": "npm run build:ui && npm --workspace @mitram/desktop run package"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

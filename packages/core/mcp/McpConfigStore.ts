@@ -48,6 +48,31 @@ export class McpConfigStore {
     await this.write({ ...this.raw(), [id]: entry });
   }
 
+  /**
+   * Converts older Figma remote-server entries from personal-token auth to OAuth.
+   * Figma's hosted MCP server now requires users to sign in through the browser.
+   */
+  async migrateLegacyFigmaAuth(): Promise<string[]> {
+    const servers = this.raw();
+    const migrated: string[] = [];
+
+    for (const [id, entry] of Object.entries(servers)) {
+      if (typeof entry?.url !== 'string' || entry.auth?.kind === 'oauth') continue;
+      let url: URL;
+      try {
+        url = new URL(entry.url);
+      } catch {
+        continue;
+      }
+      if (url.protocol !== 'https:' || url.hostname !== 'mcp.figma.com' || url.pathname.replace(/\/+$/, '') !== '/mcp') continue;
+      servers[id] = { ...entry, transport: 'http', auth: { kind: 'oauth' } };
+      migrated.push(id);
+    }
+
+    if (migrated.length) await this.write(servers);
+    return migrated;
+  }
+
   async remove(id: string): Promise<void> {
     const servers = this.raw();
     if (!Object.prototype.hasOwnProperty.call(servers, id)) return;

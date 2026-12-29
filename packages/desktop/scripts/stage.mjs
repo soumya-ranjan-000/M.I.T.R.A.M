@@ -50,4 +50,18 @@ for (const asset of ASSETS) {
 
 await cp(join(desktop, 'src', 'renderer', 'index.html'), join(out, 'index.html'));
 
+/*
+ * The prompt window's page, beside the chat's.
+ *
+ * Copied rather than bundled: `prompt.js` imports nothing, and its CSP says `script-src 'self'`,
+ * which a real file on disk satisfies without a nonce. Its preload is a different matter and is
+ * bundled by esbuild.mjs, because that one does import `electron`.
+ *
+ * These are listed explicitly for the same reason as ASSETS above — only files the app actually
+ * loads end up in a directory whose CSP trusts 'self'.
+ */
+for (const file of ['prompt.html', 'prompt.css', 'prompt.js', 'settings.html', 'settings.css', 'settings.js']) {
+  await cp(join(desktop, 'src', 'renderer', file), join(out, file));
+}
+
 console.log(`Staged renderer into ${out}`);

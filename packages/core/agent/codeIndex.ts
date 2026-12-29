@@ -139,6 +139,23 @@ interface FileEntry {
   dirs: Uint32Array;
 }
 
+interface PersistedFileEntry {
+  path: string;
+  mtimeMs: number;
+  size: number;
+  length: number;
+  terms: number[];
+  counts: number[];
+  name: number[];
+  dirs: number[];
+}
+
+export interface PersistedCodeIndex {
+  version: 1;
+  root: string;
+  files: PersistedFileEntry[];
+}
+
 function indexText(rel: string, text: string, mtimeMs = 0, size = text.length): FileEntry {
   const counts = new Map<number, number>();
   let length = 0;
@@ -283,6 +300,80 @@ export class CodeIndex {
 
   get size(): number {
     return this.files.size;
+  }
+
+  /** Exports only paths and term statistics; source contents are never persisted. */
+  snapshot(): PersistedCodeIndex {
+    return {
+      version: 1,
+      root: this.root,
+      files: [...this.files.values()].map((file) => ({
+        path: file.path,
+        mtimeMs: file.mtimeMs,
+        size: file.size,
+        length: file.length,
+        terms: Array.from(file.terms),
+        counts: Array.from(file.counts),
+        name: Array.from(file.name),
+        dirs: Array.from(file.dirs),
+      })),
+    };
+  }
+
+  /** Restores a validated snapshot for this exact workspace root. */
+  restore(snapshot: unknown): boolean {
+    if (!snapshot || typeof snapshot !== 'object') return false;
+    const data = snapshot as Partial<PersistedCodeIndex>;
+    if (data.version !== 1 || data.root !== this.root || !Array.isArray(data.files) || data.files.length > MAX_FILES) return false;
+
+    const restored = new Map<string, FileEntry>();
+    for (const raw of data.files) {
+      if (!raw || typeof raw !== 'object') return false;
+      const file = raw as Partial<PersistedFileEntry>;
+      if (
+        typeof file.path !== 'string' ||
+        !file.path ||
+        file.path.includes('\\') ||
+        path.posix.isAbsolute(file.path) ||
+        file.path.split('/').includes('..') ||
+        !Number.isFinite(file.mtimeMs) ||
+        !Number.isSafeInteger(file.size) ||
+        file.size! < 0 ||
+        !Number.isSafeInteger(file.length) ||
+        file.length! < 0 ||
+        !Array.isArray(file.terms) ||
+        !Array.isArray(file.counts) ||
+        !Array.isArray(file.name) ||
+        !Array.isArray(file.dirs) ||
+        file.terms.length !== file.counts.length
+      ) {
+        return false;
+      }
+      const validHashes = (values: number[]) =>
+        values.every((value, i) => Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff && (i === 0 || values[i - 1] < value));
+      if (
+        !validHashes(file.terms) ||
+        !validHashes(file.name) ||
+        !validHashes(file.dirs) ||
+        !file.counts.every((value) => Number.isInteger(value) && value >= 0 && value <= 0xffff)
+      ) {
+        return false;
+      }
+      restored.set(file.path, {
+        path: file.path,
+        mtimeMs: file.mtimeMs!,
+        size: file.size!,
+        length: file.length!,
+        terms: Uint32Array.from(file.terms),
+        counts: Uint16Array.from(file.counts),
+        name: Uint32Array.from(file.name),
+        dirs: Uint32Array.from(file.dirs),
+      });
+    }
+
+    this.files.clear();
+    for (const [rel, file] of restored) this.files.set(rel, file);
+    return true;
   }
 
   /** Brings the index up to date: reads new and changed files (by mtime and size) and drops deleted ones. */

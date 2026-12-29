@@ -27,7 +27,19 @@
   <link rel="stylesheet" href="assets/index.css" />
   <title>M.I.T.R.A.M</title>
 </head>
-<body>
+<!--
+  `host-desktop` is how the shared UI knows it is in a window rather than an editor sidebar.
+
+  This file is the one the Electron window loads; the extension builds its own HTML in
+  ChatViewProvider.getHtml() and has no way to carry this class. So a rule written under
+  `.host-desktop` cannot reach the sidebar, which is what makes a desktop-only layout safe to add
+  to a stylesheet both hosts share.
+
+  Deliberately not a capability flag: those say what a host *can do*, so that a feature appears
+  where it works rather than where it was expected. "Which host is this" is a different question,
+  and answering it through the same channel would blur one that has stayed clear.
+-->
+<body class="host-desktop">
   <div id="root"></div>
   <!--
     The same bundle the extension loads, unmodified. It finds window.mitram, which the preload

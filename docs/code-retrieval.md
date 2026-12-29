@@ -109,10 +109,13 @@ environment.
    - Lockfiles, source maps, minified files, SVGs, binaries, files over 512 KB, symlinks and the usual build
      directories are skipped, and at most 20,000 files are indexed.
    - Only files whose modification time or size changed are re-read.
-   - The message waits up to 150 ms for the refresh and then uses the index as it stands. The first build gets up
-     to 1.5 s; if it isn't done by then, the message goes without retrieval.
-   - The index is warmed when the chat view opens and refreshed after every run, so the agent's own edits are
-     indexed before the next message.
+   - A compressed index of file paths and hashed terms (not source contents) is stored per workspace under
+     VS Code's user-level global storage in `knowledge-base/`. The index is loaded on restart and refreshed in the
+     background; malformed or oversized cache files are ignored and rebuilt.
+   - Refreshes are coalesced and throttled to at most once every five seconds. The message waits briefly for a
+     cached index or the initial build, then uses the current index while a refresh continues.
+   - The index is warmed when the chat view opens, so the agent can use it without rereading the entire repository
+     for each query. Changed files are picked up during a subsequent refresh.
 2. **Rank** ([codeIndex.ts](../src/agent/codeIndex.ts), `search`).
    - Scoring is BM25 (k1 1.2, b 0.75) over file contents, plus 2 × path IDF for a term in the file name and
      0.5 × path IDF for a term in a directory name.

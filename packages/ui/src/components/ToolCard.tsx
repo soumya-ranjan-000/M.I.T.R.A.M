@@ -59,8 +59,9 @@ export const ToolCard = memo(function ToolCard({ tool }: { tool: ToolCall }) {
   const hasBody = !!tool.detail || !!tool.output;
   const [open, setOpen] = useState(false);
   const expandable = !pending && hasBody;
-  // A finished edit opens as a diff when its card is clicked.
-  const changed = tool.status === 'ok' && (tool.name === 'edit_file' || tool.name === 'create_file');
+  // A finished edit opens as a diff when its card is clicked — on a host that can show one.
+  // Without the capability the card behaves like any other, rather than offering a dead link.
+  const changed = !!showDiff && tool.status === 'ok' && (tool.name === 'edit_file' || tool.name === 'create_file');
   const viewChange = () => post({ type: 'viewChange', id: tool.id });
   const exit = commandExit(tool);
   // A command left running in the background: its card links to its log.

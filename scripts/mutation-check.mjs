@@ -301,31 +301,20 @@ const addServerFlowMutations = [
 /**
  * The server catalogue. Pure data, so the mutations here are about what a preset *claims*.
  *
- * Figma is the one that earns a test: it refuses the usual `Authorization: Bearer` and wants its
- * token in `X-Figma-Token` by itself. Both halves — the header name and the bare `{key}` with no
- * prefix — were verified against the live server, and getting either wrong fails at connect
- * time, far from this file.
+ * Figma signs in through the browser. It refuses a personal access token sent as
+ * `Authorization: Bearer`, so a preset that fell back to a pasted key would never connect —
+ * and that fails at connect time, far from this file.
  */
 const presetMutations = [
   {
-    what: 'Figma is sent its token the ordinary way, which Figma rejects',
+    what: 'Figma asks for a pasted key instead of signing in through the browser',
     edits: [
       {
-        find: `      auth: { kind: 'header', name: 'X-Figma-Token', format: '{key}' },`,
-        replace: `      auth: { kind: 'header', name: 'Authorization', format: 'Bearer {key}' },`,
+        find: `      url: 'https://mcp.figma.com/mcp',\n      transport: 'http',\n      auth: { kind: 'oauth' },`,
+        replace: `      url: 'https://mcp.figma.com/mcp',\n      transport: 'http',\n      auth: { kind: 'header', name: 'Authorization', format: 'Bearer {key}' },`,
       },
     ],
-    expect: 'sends a Figma token the way Figma demands',
-  },
-  {
-    what: 'the Figma token gains a Bearer prefix, which is sent as part of the credential',
-    edits: [
-      {
-        find: `      auth: { kind: 'header', name: 'X-Figma-Token', format: '{key}' },`,
-        replace: `      auth: { kind: 'header', name: 'X-Figma-Token', format: 'Bearer {key}' },`,
-      },
-    ],
-    expect: 'sends a Figma token the way Figma demands',
+    expect: 'signs Figma in through the browser',
   },
 ];
 
@@ -569,7 +558,114 @@ const transportMutations = [
   },
 ];
 
+/*
+ * The PATH a terminal would have, for an app launched from the desktop.
+ *
+ * The failure these guard against is the quiet one: PATH is adopted, nothing errors, and the
+ * agent still cannot find `node` — or worse, a truncated PATH is adopted and the app loses
+ * directories it needs itself. Every mutation here produces a launch that looks fine.
+ */
+const desktopShellPathMutations = [
+  {
+    what: 'the shell is login-only, so ~/.zshrc never runs and nvm\u2019s shims are missing',
+    edits: [{ find: `  return ['-ilc', pathCommand()];`, replace: `  return ['-lc', pathCommand()];` }],
+    expect: 'runs a login *and* interactive shell',
+  },
+  {
+    what: 'a half-written value is adopted when the shell died mid-print',
+    edits: [
+      {
+        find: `  const end = stdout.indexOf(DELIMITER, from);
+  if (end === -1) return undefined;
+  const value = stdout.slice(from, end).trim();`,
+        replace: `  const end = stdout.indexOf(DELIMITER, from);
+  const value = (end === -1 ? stdout.slice(from) : stdout.slice(from, end)).trim();`,
+      },
+    ],
+    expect: 'refuses a half-written value rather than adopting it',
+  },
+  {
+    what: 'startup noise is read as PATH, because the delimiters are ignored',
+    edits: [{ find: `  const start = stdout.indexOf(DELIMITER);`, replace: `  const start = -DELIMITER.length;` }],
+    expect: 'finds it among the startup noise',
+  },
+  {
+    what: 'an empty PATH is adopted, leaving the agent unable to run anything',
+    edits: [{ find: `  return value.length > 0 ? value : undefined;`, replace: `  return value;` }],
+    expect: 'treats an empty PATH as nothing to adopt',
+  },
+  {
+    what: 'the shell\u2019s PATH replaces the process\u2019s instead of merging, dropping the app\u2019s own entries',
+    edits: [
+      {
+        find: `  for (const entry of [...resolved.split(separator), ...(existing ?? '').split(separator)]) {`,
+        replace: `  for (const entry of resolved.split(separator)) {`,
+      },
+    ],
+    expect: 'keeps entries the shell did not mention',
+  },
+  {
+    what: 'the existing PATH wins, so a version manager never shadows a system binary',
+    edits: [
+      {
+        find: `  for (const entry of [...resolved.split(separator), ...(existing ?? '').split(separator)]) {`,
+        replace: `  for (const entry of [...(existing ?? '').split(separator), ...resolved.split(separator)]) {`,
+      },
+    ],
+    expect: 'puts the shell\u2019s entries first, so a version manager wins',
+  },
+  {
+    what: 'empty segments survive, so the agent searches the current directory for binaries',
+    edits: [{ find: `    if (entry === '' || seen.has(entry)) continue;`, replace: `    if (seen.has(entry)) continue;` }],
+    expect: 'drops empty segments, which mean "the current directory"',
+  },
+  {
+    what: 'a shell is spawned on Windows, costing startup time for nothing',
+    edits: [{ find: `  if (platform === 'win32') return false;`, replace: `` }],
+    expect: 'never asks on Windows, which has no login shell in this sense',
+  },
+  {
+    what: 'a shell is spawned even inside a terminal, where the rc files have already run',
+    edits: [
+      {
+        find: `  if (env.TERM !== undefined && env.TERM !== 'dumb') return false;`,
+        replace: ``,
+      },
+    ],
+    expect: 'does not run a shell when the environment is already a terminal\u2019s',
+  },
+  {
+    what: '/bin/sh is guessed when the account names no shell, which reads none of the rc files',
+    edits: [{ find: `  const shell = env.SHELL;`, replace: `  const shell = env.SHELL ?? '/bin/sh';` }],
+    expect: 'does not guess a shell when the user\u2019s account names none',
+  },
+  {
+    what: 'a failing shell takes the app down with it instead of leaving PATH alone',
+    edits: [
+      {
+        find: `  } catch {
+    return undefined;
+  }`,
+        replace: `  } catch (error) {
+    throw error;
+  }`,
+      },
+    ],
+    expect: 'keeps the existing PATH when the shell fails',
+  },
+];
+
 const desktopSafetyMutations = [
+  {
+    what: 'the window keeps the microphone after the recording it was given it for',
+    edits: [{ find: `  if (permission !== 'media' || !micAllowed) return false;`, replace: `  if (permission !== 'media') return false;` }],
+    expect: 'grants the microphone only while the host has a recording in progress',
+  },
+  {
+    what: 'the camera is granted along with the microphone',
+    edits: [{ find: `mediaTypes.every((type) => type === 'audio')`, replace: `mediaTypes.some((type) => type === 'audio')` }],
+    expect: 'never grants the camera, alone or with the microphone',
+  },
   {
     what: 'the scheme allowlist becomes a denylist, so anything unlisted is opened',
     edits: [
@@ -683,7 +779,117 @@ const desktopStorageMutations = [
  * would leave the app with no menu, which on Linux and Windows also means no clipboard
  * accelerators. Junk in that file has to stay junk in that file.
  */
+const desktopSettingsMutations = [
+  {
+    what: 'a key may be sent over plain http to any host',
+    edits: [{ find: `if (url.protocol === 'http:' && !local) {`, replace: `if (false) {` }],
+    expect: 'accepts https, and plain http only to this machine',
+  },
+  {
+    what: 'credentials in the endpoint URL are accepted',
+    edits: [{ find: `  if (url.username || url.password) return`, replace: `  if (false) return` }],
+    expect: 'refuses what is not a web address, or carries credentials in the URL',
+  },
+  {
+    what: 'control characters reach the settings file and the request headers',
+    edits: [{ find: `  if (/[\\u0000-\\u001f\\u007f]/.test(value)) return null;`, replace: `` }],
+    expect: 'refuses control characters, which would end up inside an HTTP request',
+  },
+  {
+    what: 'an endpoint is saved with no model',
+    edits: [{ find: `if (endpoint && !model) return fail(`, replace: `if (false) return fail(` }],
+    expect: 'asks for a model when there is an endpoint',
+  },
+  {
+    what: 'an emptied field is written as an empty string rather than removed',
+    edits: [{ find: `const value = (v: string) => (v === '' ? undefined : v);`, replace: `const value = (v: string) => v;` }],
+    expect: 'writes the Foundry settings, and removes the ones emptied',
+  },
+  {
+    what: 'a settings file that does not parse is saved over',
+    edits: [{ find: `  if (text === undefined || text.trim() === '') return null;`, replace: `  if (text !== '\u0000') return null;` }],
+    expect: 'refuses to save over a settings file that does not parse, which saving would replace',
+  },
+];
+
+const windowShellMutations = [
+  {
+    what: 'the folder menu offers to open the window it was opened from',
+    edits: [{ find: "? { label: `${entry.label} — this window`, enabled: false }", replace: "? { label: entry.label, click: () => onOpen(entry.path) }" }],
+    expect: 'lists this window first, named rather than ticked, and does not offer to open it again',
+  },
+  {
+    what: 'recents repeat the folders already open',
+    edits: [{ find: 'const closedRecents = recents.filter((entry) => !openPaths.has(entry.path));', replace: 'const closedRecents = recents;' }],
+    expect: 'lists only the recents that are not already open',
+  },
+  {
+    what: 'the popup registers Ctrl+O a second time',
+    edits: [{ find: "registerAccelerator: false, click: onOpenFolder", replace: "click: onOpenFolder" }],
+    expect: 'is just Open Folder… when nothing is open or recent, and does not claim Ctrl+O twice',
+  },
+];
+
+const editorCommandMutations = [
+  {
+    what: 'the path is put in before the template is split, so a file name can add arguments',
+    edits: [{ find: "const fill = (part: string) => part.replace(/\\{(path|line)\\}/g, (_, name: string) => (name === 'path' ? path : lineText));\n  return { command: parts[0], args: parts.slice(1).map(fill) };", replace: "const again = splitCommand(template.replace(/\\{path\\}/g, path).replace(/\\{line\\}/g, lineText)) ?? [];\n  return { command: again[0], args: again.slice(1) };" }],
+    expect: 'puts the path in as one argument, whatever it contains',
+  },
+  {
+    what: 'an open quote is closed by guessing',
+    edits: [{ find: '  if (quote) return undefined;\n  if (started)', replace: '  if (started)' }],
+    expect: 'refuses a quote left open rather than guessing where it ends',
+  },
+  {
+    what: 'a template without {path} is accepted',
+    edits: [{ find: "if (!parts.some((part) => part.includes('{path}'))) return 'Include {path}, where the file goes.';", replace: '' }],
+    expect: 'needs a program first and {path} somewhere',
+  },
+  {
+    what: 'the editor is started through a shell',
+    edits: [{ find: "stdio: 'ignore', shell: false", replace: "stdio: 'ignore', shell: true" }],
+    expect: 'never goes through a shell',
+  },
+];
+
+const desktopNotifyMutations = [
+  {
+    what: 'markup in a model-written title reaches the Linux notification server',
+    edits: [{ find: "if (platform === 'linux' && max === 'body') {", replace: "if (false) {" }],
+    expect: 'escape markup in the body on Linux, where the notification server would draw it',
+  },
+  {
+    what: 'a quick answer raises a notification',
+    edits: [{ find: '    input.runMs,\n  );', replace: '    Number.MAX_SAFE_INTEGER,\n  );' }],
+    expect: 'skip a run that finished quickly',
+  },
+];
+
+const systemPromptHostMutations = [
+  {
+    what: 'the desktop app tells its user it runs inside VS Code',
+    edits: [{ find: "return host === 'desktop' ? 'running as a desktop app, in a window of its own' : 'running inside Visual Studio Code';", replace: "return 'running inside Visual Studio Code';" }],
+    expect: 'does not tell a desktop user it is inside VS Code, in the agent or a sub-agent',
+  },
+];
+
 const desktopProjectsMutations = [
+  {
+    what: 'development argv is read like a packaged one, so the app path opens as a project',
+    edits: [{ find: `argv.slice(isPackaged ? 1 : 2)`, replace: `argv.slice(1)` }],
+    expect: 'reads the last argument after the app, in a packaged build and in development',
+  },
+  {
+    what: 'Chromium switches are taken for a folder',
+    edits: [{ find: ` && !arg.startsWith('-')`, replace: `` }],
+    expect: 'ignores switches, which Chromium adds to a second instance\u2019s argv',
+  },
+  {
+    what: 'a relative folder is kept relative, so it resolves against the first instance instead',
+    edits: [{ find: `isAbsolute(last) ? last : resolve(cwd, last)`, replace: `last` }],
+    expect: 'resolves a relative folder against where the command was run, so `mitram .` means that folder',
+  },
   {
     what: 'entries from storage are trusted, so junk reaches the menu builder',
     edits: [
@@ -885,6 +1091,99 @@ const desktopConfigMutations = [
 ];
 
 /*
+ * What the prompt window is told and what it is believed about.
+ *
+ * Reachable for the same reason as its neighbours: `promptSpec.ts` imports no `electron`, which
+ * is why the decisions worth checking were put there rather than inside `ports/prompts.ts`.
+ *
+ * These are the mutations behind security invariant #4. The window that asks for an API key is
+ * still a renderer, so the question each one asks is the same: if that window were compromised,
+ * does the main process stop it choosing something the user was never shown?
+ */
+const desktopPromptMutations = [
+  {
+    what: 'a dismissed dialog answers with the last action, as the first version did',
+    edits: [{ find: `const buttons = actions.length > 0 ? [...actions, 'Cancel'] : ['OK'];`, replace: `const buttons = actions.length > 0 ? [...actions] : ['OK'];` }],
+    expect: 'never reports a dismissal as the last action',
+  },
+  {
+    what: 'the ids of the choices are sent to the window, which could then name one back',
+    edits: [
+      {
+        find: `    choices: items.map((item) => ({ label: item.label, description: item.description, detail: item.detail })),`,
+        replace: `    choices: items.map((item) => ({ id: item.id, label: item.label, description: item.description, detail: item.detail })),`,
+      },
+    ],
+    expect: 'never sends the ids of the things it is choosing between',
+  },
+  /*
+   * Not listed: replacing the bounds check with a bare `items[reply.index]`.
+   *
+   * It was tried, and it survived — correctly. Out-of-range indexing in JavaScript already
+   * evaluates to undefined, and `readReply` has guaranteed a whole number by the time `chosen`
+   * runs, so the two forms cannot be told apart by any test. The explicit check is kept because
+   * it states the intent at the point where it matters, but recording an uncatchable mutation
+   * here would be noise in every future run. The clamp below is the version of this mistake that
+   * does change behaviour, and it is caught.
+   */
+  {
+    what: 'an out-of-range index is clamped, so a malformed reply picks the first item',
+    edits: [
+      {
+        find: `  return reply.index >= 0 && reply.index < items.length ? items[reply.index] : undefined;`,
+        replace: `  return items[Math.min(Math.max(reply.index, 0), items.length - 1)];`,
+      },
+    ],
+    expect: 'treats an out-of-range index as a dismissal rather than clamping it',
+  },
+  {
+    what: 'a fractional or NaN index passes the check and then indexes an array with nonsense',
+    edits: [{ find: `    if (!Number.isInteger(reply.index)) return undefined;`, replace: `` }],
+    expect: 'refuses an index that is not a whole number',
+  },
+  {
+    what: 'any object with the right kind is believed, whatever its payload',
+    edits: [
+      {
+        find: `  if (reply.kind === 'submit' && typeof reply.value === 'string') return { kind: 'submit', value: reply.value };`,
+        replace: `  if (reply.kind === 'submit') return { kind: 'submit', value: reply.value as string };`,
+      },
+    ],
+    expect: 'refuses anything that is not one of them',
+  },
+  {
+    what: 'the flow\u2019s own validation is skipped, so a rejected value is accepted',
+    edits: [{ find: `  const problem = validate?.(reply.value);`, replace: `  const problem = undefined;` }],
+    expect: 'keeps the window open with the reason when the flow rejects it',
+  },
+  {
+    what: 'a cancel is reported as a rejection, leaving a window the user cannot close',
+    edits: [
+      {
+        find: `  if (reply?.kind !== 'submit') return { ok: false };`,
+        replace: `  if (reply?.kind !== 'submit') return { ok: false, problem: 'Required' };`,
+      },
+    ],
+    expect: 'distinguishes a rejection from a cancel, which must not reopen the window',
+  },
+  {
+    what: 'an empty string is treated as no answer, so a value can never be cleared',
+    edits: [
+      {
+        find: `  if (reply?.kind !== 'submit') return { ok: false };`,
+        replace: `  if (reply?.kind !== 'submit' || reply.value === '') return { ok: false };`,
+      },
+    ],
+    expect: 'accepts an empty string when the flow allows it',
+  },
+  {
+    what: 'the password flag defaults to undefined, rendering an API key in plain text',
+    edits: [{ find: `    password: options.password === true,`, replace: `    password: options.password as boolean,` }],
+    expect: 'carries the password flag, because that is what masks an API key',
+  },
+];
+
+/*
  * The list of settings a project may not set. The mutation that matters is the quiet one: a key
  * dropped from the list, which protects the extension through its manifest and leaves the desktop
  * host open.
@@ -922,10 +1221,14 @@ const chatStateMutations = [
         find: `        steering: 0,
         busy: false,
         error: null,
+        // A diff belongs to the chat it was opened from.
+        diff: null,
       };`,
         replace: `        steering: 0,
         busy: false,
         error: null,
+        // A diff belongs to the chat it was opened from.
+        diff: null,
         capabilities: {},
       };`,
       },
@@ -983,11 +1286,9 @@ const chatStateMutations = [
       {
         find: `        steering: 0,
         busy: false,
-        error: null,
-      };`,
+        error: null,`,
         replace: `        steering: 0,
-        error: null,
-      };`,
+        error: null,`,
       },
     ],
     expect: 'shows the new transcript and nothing left from the old one',
@@ -1114,7 +1415,80 @@ const composerInputMutations = [
   },
 ];
 
+/**
+ * The question before any MCP server runs on desktop. The outcome that is easy to get wrong is a
+ * dismissal: it must start nothing and be forgotten, so the next run asks again.
+ */
+const mcpTrustPromptMutations = [
+  {
+    what: 'a dismissed trust prompt is remembered as a refusal, switching MCP off for good',
+    edits: [{ find: `  if (choice === NEVER_FOR_PROJECT) {`, replace: `  if (choice !== START_SERVERS) {` }],
+    expect: 'starts nothing on a dismissal, and asks again next time',
+  },
+  {
+    what: 'a dismissed trust prompt starts the servers anyway',
+    edits: [{ find: `  deps.log?.('mcp: trust prompt dismissed; not starting servers');\n  return false;`, replace: `  deps.log?.('mcp: trust prompt dismissed; not starting servers');\n  return true;` }],
+    expect: 'starts nothing on a dismissal, and asks again next time',
+  },
+  {
+    what: 'the user is asked again after they already answered',
+    edits: [{ find: `  if (saved !== undefined) return saved;`, replace: `` }],
+    expect: 'does not ask again once answered',
+  },
+];
+
+/** The diff the desktop panel draws. A wrong one is worse than none: the user is deciding on it. */
+const lineDiffMutations = [
+  {
+    what: 'an addition is shown before the line it replaced',
+    edits: [{ find: `      } else if (j === m || (i < n && rest(i + 1, j) >= rest(i, j + 1))) {`, replace: `      } else if (j === m || (i < n && rest(i + 1, j) > rest(i, j + 1))) {` }],
+    expect: 'puts a removed line before the line that replaced it',
+  },
+  {
+    what: 'matches inside the changed block are not looked for',
+    edits: [{ find: `  if (n === 0 || m === 0 || n * m > MAX_DIFF_CELLS) {`, replace: `  if (true) {` }],
+    expect: 'finds matches inside the changed block, not only at its ends',
+  },
+  {
+    what: 'changes close together get separate hunks that repeat lines',
+    edits: [{ find: `    if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);`, replace: `    if (last && from <= last[1] - 100) last[1] = Math.max(last[1], to);` }],
+    expect: 'splits changes far apart into separate hunks, and joins close ones',
+  },
+  {
+    what: 'a replaced line is not paired with its replacement side by side',
+    edits: [{ find: `    for (let k = 0; k < Math.max(removed.length, added.length); k++) rows.push({ left: removed[k], right: added[k] });`, replace: `    for (const r of removed) rows.push({ left: r });\n    for (const a of added) rows.push({ right: a });` }],
+    expect: 'pairs a replaced line with its replacement',
+  },
+];
+
+/** Recording in the desktop window: the file an endpoint receives, and when a recording ends. */
+const voiceWavMutations = [
+  {
+    what: 'a recording is cut off by silence before anyone has spoken',
+    edits: [{ find: `      return spoke && now - quietSince > silenceMs;`, replace: `      return now - quietSince > silenceMs;` }],
+    expect: 'never stops before anyone has spoken',
+  },
+  {
+    what: 'speech resuming does not restart the pause',
+    edits: [{ find: `        spoke = true;\n        quietSince = now;`, replace: `        if (!spoke) quietSince = now;\n        spoke = true;` }],
+    expect: 'stops after a pause that follows speech',
+  },
+  {
+    what: 'the WAV header claims the source rate rather than 16 kHz',
+    edits: [{ find: `  view.setUint32(24, toRate, true);`, replace: `  view.setUint32(24, fromRate, true);` }],
+    expect: 'writes a 16 kHz mono 16-bit PCM header',
+  },
+  {
+    what: 'a sample past full scale wraps around instead of clipping',
+    edits: [{ find: `    const s = Math.max(-1, Math.min(1, acc / Math.max(1, end - start)));`, replace: `    const s = acc / Math.max(1, end - start);` }],
+    expect: 'clips rather than wrapping',
+  },
+];
+
 const suites = [
+  { target: 'packages/core/voice/wav.ts', tests: 'test/voiceWav.test.ts', mutations: voiceWavMutations },
+  { target: 'packages/core/diff/lineDiff.ts', tests: 'test/lineDiff.test.ts', mutations: lineDiffMutations },
+  { target: 'packages/core/mcp/trustPrompt.ts', tests: 'test/mcpTrustPrompt.test.ts', mutations: mcpTrustPromptMutations },
   { target: 'packages/core/session/RunQueue.ts', tests: 'test/runQueue.test.ts', mutations: runQueueMutations },
   { target: 'packages/core/session/taskList.ts', tests: 'test/sessionViews.test.ts', mutations: taskListMutations },
   { target: 'packages/core/session/processList.ts', tests: 'test/sessionViews.test.ts', mutations: processListMutations },
@@ -1124,7 +1498,7 @@ const suites = [
   { target: 'packages/core/safety/autoApproval.ts', tests: 'test/autoApproval.test.ts', mutations: autoApprovalMutations },
   { target: 'packages/core/safety/approvalLedger.ts', tests: 'test/approvalLedger.test.ts', mutations: approvalLedgerMutations },
   { target: 'packages/core/mcp/addServerFlow.ts', tests: 'test/addServerFlow.test.ts', mutations: addServerFlowMutations },
-  { target: 'packages/core/mcp/presets.ts', tests: 'test/addServerFlow.test.ts', mutations: presetMutations },
+  { target: 'packages/core/mcp/presets.ts', tests: 'test/mcp/presets.test.ts', mutations: presetMutations },
   { target: 'packages/core/diff/diffView.ts', tests: 'test/diffView.test.ts', mutations: diffViewMutations },
   { target: 'packages/core/protocol/chatState.ts', tests: 'test/chatState.test.ts', mutations: chatStateMutations },
   { target: 'packages/core/protocol/composerInput.ts', tests: 'test/composerInput.test.ts', mutations: composerInputMutations },
@@ -1144,7 +1518,7 @@ const suites = [
     // The desktop host's safety rules. Reachable here for the same reason they are reachable
     // from a test: this module imports no `electron`, so it loads outside the Electron runtime.
     target: 'packages/desktop/src/safety.ts',
-    tests: 'test/desktopHost.test.ts',
+    tests: ['test/desktopHost.test.ts', 'test/voiceWav.test.ts'],
     typecheck: 'packages/desktop/tsconfig.json',
     mutations: desktopSafetyMutations,
   },
@@ -1165,12 +1539,63 @@ const suites = [
     mutations: desktopProjectsMutations,
   },
   {
+    // The folder menu under the title bar's pill.
+    target: 'packages/desktop/src/menu.ts',
+    tests: 'test/desktopWindowShell.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: windowShellMutations,
+  },
+  {
+    // The program a click on a file name starts.
+    target: 'packages/desktop/src/editorCommand.ts',
+    tests: 'test/desktopSettingsScreens.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: editorCommandMutations,
+  },
+  {
+    // Whether a notice reaches the OS, and what text it carries there.
+    target: 'packages/desktop/src/notify.ts',
+    tests: 'test/desktopSettingsScreens.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopNotifyMutations,
+  },
+  {
+    // Where the model says it runs, which it repeats to the user.
+    target: 'packages/core/agent/SystemPrompt.ts',
+    tests: 'test/desktopWindowShell.test.ts',
+    mutations: systemPromptHostMutations,
+  },
+  {
+    // The settings window: what it may write, and where a key may be sent.
+    target: 'packages/desktop/src/settingsSpec.ts',
+    tests: 'test/desktopSettings.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopSettingsMutations,
+  },
+  {
     // API keys. The crypto is injected, which is what makes the case that matters reachable:
     // an OS with no usable keychain.
     target: 'packages/desktop/src/ports/secrets.ts',
     tests: 'test/desktopSecrets.test.ts',
     typecheck: 'packages/desktop/tsconfig.json',
     mutations: desktopSecretsMutations,
+  },
+  {
+    // What the prompt window is told, and what it is believed about when it answers. Reachable
+    // for the same reason as its neighbours: no `electron` import, which is why the decisions
+    // live here rather than in `ports/prompts.ts`.
+    target: 'packages/desktop/src/promptSpec.ts',
+    tests: 'test/desktopPrompts.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopPromptMutations,
+  },
+  {
+    // The PATH a terminal would have. Every mutation here produces a launch that looks fine and
+    // an agent that cannot find `node`.
+    target: 'packages/desktop/src/shellPath.ts',
+    tests: 'test/desktopShellPath.test.ts',
+    typecheck: 'packages/desktop/tsconfig.json',
+    mutations: desktopShellPathMutations,
   },
   {
     // The settings a project may never set, which the desktop host must enforce itself.
@@ -1247,7 +1672,8 @@ for (const suite of selected) {
 
       let output = '';
       try {
-        output = execFileSync('npx', ['vitest', 'run', suite.tests, '--testTimeout=2000'], { encoding: 'utf8', stdio: 'pipe' });
+        // One file or several: a rule can be tested from more than one place.
+        output = execFileSync('npx', ['vitest', 'run', ...[suite.tests].flat(), '--testTimeout=2000'], { encoding: 'utf8', stdio: 'pipe' });
       } catch (error) {
         output = `${error.stdout ?? ''}${error.stderr ?? ''}`;
       }

@@ -14,6 +14,7 @@ import type {
   Board,
   Capabilities,
   ChangedFileView,
+  DiffPanelView,
   DisplayMessage,
   HostToWebview,
   McpPresetView,
@@ -70,6 +71,14 @@ export interface ChatState {
   activeFile: string | null;
   hasSelection: boolean;
   hasWorkspace: boolean;
+  /**
+   * The folder being worked in and the branch it is on, for any view that names where work is
+   * happening. Both null until the host says, and when there is no folder open.
+   *
+   * Separate from `hasWorkspace`, which an editor updates on every cursor move: this costs a
+   * `git` process and arrives on its own schedule.
+   */
+  workspace: { name: string | null; branch: string | null };
   /** Files the last turn changed. */
   changedFiles: string[];
   /** Files this whole chat changed. */
@@ -106,6 +115,8 @@ export interface ChatState {
    * which is the failure this is here to prevent.
    */
   capabilities: Capabilities;
+  /** The diff the host asked the UI to draw, while it is open. Only a host without a diff editor sends one. */
+  diff: DiffPanelView | null;
 }
 
 export function initialChatState(): ChatState {
@@ -119,6 +130,7 @@ export function initialChatState(): ChatState {
     activeFile: null,
     hasSelection: false,
     hasWorkspace: true,
+    workspace: { name: null, branch: null },
     changedFiles: [],
     chatChanges: [],
     usage: null,
@@ -138,6 +150,7 @@ export function initialChatState(): ChatState {
     steering: 0,
     planTurn: false,
     capabilities: {},
+    diff: null,
   };
 }
 
@@ -172,7 +185,9 @@ export type ChatAction =
   /** "Continue" or "Retry": a run begins with no new message of its own. */
   | { kind: 'resumed'; message?: DisplayMessage; now: number }
   /** The plan bar was dismissed with "Keep planning". */
-  | { kind: 'dismissPlan' };
+  | { kind: 'dismissPlan' }
+  /** The diff panel was closed. */
+  | { kind: 'closeDiff' };
 
 /**
  * Starting a run.
@@ -205,7 +220,27 @@ export function applyChatAction(state: ChatState, action: ChatAction): ChatState
 
     case 'dismissPlan':
       return { ...state, planReady: false };
+
+    case 'closeDiff':
+      return { ...state, diff: null };
   }
+}
+
+/**
+ * Whether a tool call is still waiting for the user, anywhere in the transcript — a sub-agent's
+ * calls included, since their approvals are asked in the same place.
+ *
+ * The diff panel asks this before offering Allow and Reject: once the call has been answered on
+ * its card, or the run stopped, a decision from the panel would be answering nothing.
+ */
+export function isPendingApproval(messages: DisplayMessage[], id: string): boolean {
+  for (const message of messages) {
+    if (message.role !== 'tool') continue;
+    if (message.id === id) return message.status === 'pending';
+    const step = message.steps?.find((s) => s.id === id);
+    if (step) return step.status === 'pending';
+  }
+  return false;
 }
 
 /**
@@ -318,6 +353,8 @@ export function applyHostMessage(state: ChatState, event: HostToWebview): ChatSt
         steering: 0,
         busy: false,
         error: null,
+        // A diff belongs to the chat it was opened from.
+        diff: null,
       };
 
     case 'usage':
@@ -344,8 +381,14 @@ export function applyHostMessage(state: ChatState, event: HostToWebview): ChatSt
     case 'contextInfo':
       return { ...state, activeFile: event.file, hasSelection: event.hasSelection, hasWorkspace: event.hasWorkspace };
 
+    case 'workspace':
+      return { ...state, workspace: { name: event.name, branch: event.branch } };
+
     case 'mcpStatus':
       return { ...state, mcp: { servers: event.servers, presets: event.presets, problems: event.problems } };
+
+    case 'diff':
+      return { ...state, diff: event.diff };
 
     default:
       // Events this view does not act on (the composer handles its own) leave it unchanged.

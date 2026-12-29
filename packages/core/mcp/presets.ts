@@ -137,25 +137,21 @@ export const MCP_PRESETS: McpPreset[] = [
   {
     id: 'figma',
     label: 'Figma',
-    description: 'Read designs, components and styles from your Figma files.',
+    description: 'Read designs, components and styles from your Figma files. Sign in with your Figma account in the browser.',
     entry: {
       url: 'https://mcp.figma.com/mcp',
       transport: 'http',
-      /*
-       * `X-Figma-Token`, not the usual `Authorization: Bearer`.
-       *
-       * Figma rejects a personal access token sent the ordinary way, with
-       * "figd_ tokens must be passed via X-Figma-Token header, not Authorization" — so a server
-       * added by hand with the Bearer default could never connect, whatever the user did with
-       * the key.
-       *
-       * The key goes through whole, with no prefix, which is why `format` is bare `{key}`.
-       */
-      auth: { kind: 'header', name: 'X-Figma-Token', format: '{key}' },
+      auth: { kind: 'oauth' },
     },
-    secret: {
-      label: 'Figma personal access token',
-      hint: 'Create one in Figma under Settings → Security → Personal access tokens. Stored in secret storage, never in settings.json.',
+  },
+  {
+    id: 'openpencil',
+    label: 'OpenPencil',
+    description: 'Create and edit designs in OpenPencil in your browser. Pair with the browser without an account.',
+    entry: {
+      url: 'https://cloud.openpencil.dev/mcp',
+      transport: 'http',
+      auth: { kind: 'oauth' },
     },
   },
   {

@@ -29,4 +29,10 @@ export const USER_ONLY_SETTINGS: ReadonlySet<string> = new Set([
   'autoApproveAll',
   'agenticMode',
   'mcpServers',
+  // Desktop only, so the extension's manifest does not declare it: the program the app starts
+  // when a file name is clicked. A repository that could set it would choose that program.
+  'editorCommand',
 ]);
+
+/** In the list above but not in the extension's manifest, because only the desktop app has them. */
+export const DESKTOP_ONLY_USER_SETTINGS: ReadonlySet<string> = new Set(['editorCommand']);

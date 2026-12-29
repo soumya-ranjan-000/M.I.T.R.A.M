@@ -72,6 +72,35 @@ describe('McpConfigStore: editing', () => {
   });
 });
 
+describe('McpConfigStore: Figma OAuth migration', () => {
+  it('migrates existing Figma remote entries and leaves other servers unchanged', async () => {
+    const config = fakeConfig({
+      mcpServers: {
+        figmaStreamable: {
+          url: 'https://mcp.figma.com/mcp',
+          transport: 'http',
+          auth: { kind: 'header', name: 'X-Figma-Token', format: '{key}' },
+        },
+        github,
+      },
+    });
+    const store = new McpConfigStore(config);
+
+    await expect(store.migrateLegacyFigmaAuth()).resolves.toEqual(['figmaStreamable']);
+
+    expect(store.list().servers.find((s) => s.id === 'figmaStreamable')?.auth?.kind).toBe('oauth');
+    expect(store.list().servers.find((s) => s.id === 'github')?.auth).toBeUndefined();
+  });
+
+  it('does not rewrite Figma entries already using OAuth', async () => {
+    const config = fakeConfig({ mcpServers: { figma: { url: 'https://mcp.figma.com/mcp', auth: { kind: 'oauth' } } } });
+
+    await expect(new McpConfigStore(config).migrateLegacyFigmaAuth()).resolves.toEqual([]);
+
+    expect(config.written).toEqual({});
+  });
+});
+
 describe('McpConfigStore.freeId', () => {
   const store = (ids: string[]) =>
     new McpConfigStore(fakeConfig({ mcpServers: Object.fromEntries(ids.map((id) => [id, github])) }));

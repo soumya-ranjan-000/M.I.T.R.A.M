@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SessionSummary, TaskView } from '@mitram/core/protocol';
 import { usePost } from '../TransportContext';
+import { isDesktopHost } from '../host';
 import { Icon } from './Icon';
 
 interface Props {
@@ -57,6 +58,10 @@ export function Header({ sessions, activeId, tasks, onOpenMcp, mcpConnected = 0 
     const next = (at + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
     buttons[next]?.focus();
   }
+
+  // A window has its own title bar and a session rail that hold all of this, so drawing the header
+  // as well would show every control twice. The sidebar keeps it: it has room for nothing else.
+  if (isDesktopHost()) return null;
 
   return (
     <div className="header" ref={rootRef}>

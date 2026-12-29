@@ -1,3 +1,4 @@
+import { isAbsolute, resolve } from 'node:path';
 import { projectKey } from './ports/storage';
 
 /**
@@ -99,4 +100,26 @@ export function recentLabels(list: readonly string[]): string[] {
     const parent = parts.at(-2);
     return parent ? `${parent}/${base}` : list[index];
   });
+}
+
+/**
+ * The folder named on the command line, if any: `mitram ~/work/api`.
+ *
+ * Used for the first launch and for a second launch, which the single-instance lock turns into a
+ * message to this one — so `mitram .` from a terminal opens that folder in the app that is already
+ * running, instead of starting a second copy that would fight the first over storage.
+ *
+ * What comes before the user's own arguments differs: a packaged app is `[exe, ...args]`, a
+ * development run is `[electron, appPath, ...args]`. Anything starting with `-` is a switch —
+ * Chromium adds its own to a second instance's argv — and is not a folder. The last remaining
+ * argument wins, as it would in a shell. Relative paths resolve against the directory the
+ * command was run from, which for a second instance is *its* directory, not this process's.
+ *
+ * Existence is not checked here: `openProject` already says plainly when a folder is not there.
+ */
+export function folderFromArgv(argv: readonly string[], cwd: string, isPackaged: boolean): string | undefined {
+  const args = argv.slice(isPackaged ? 1 : 2).filter((arg) => arg !== '' && !arg.startsWith('-'));
+  const last = args[args.length - 1];
+  if (last === undefined) return undefined;
+  return isAbsolute(last) ? last : resolve(cwd, last);
 }

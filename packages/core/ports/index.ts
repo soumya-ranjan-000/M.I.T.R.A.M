@@ -156,6 +156,8 @@ export type DiffSide = { kind: 'text'; text: string } | { kind: 'file'; abs: str
 /** A diff to show: what to call it, and what goes on each side. */
 export interface DiffView {
   title: string;
+  /** What this diff is, in a few words — "proposed change", "new file" — for a panel's caption. */
+  what: string;
   /** Workspace-relative, for naming the panes. */
   path: string;
   /**

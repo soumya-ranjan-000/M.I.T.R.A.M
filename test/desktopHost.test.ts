@@ -37,6 +37,15 @@ function source(...parts: string[]): string {
 const main = source('main.ts');
 const system = source('ports', 'system.ts');
 const editor = source('ports', 'editor.ts');
+/*
+ * The window's agent, which is what answers `ready` now that there is one.
+ *
+ * The capabilities claim used to be made in `main.ts`, back when a window was a shell and the
+ * reply was a hardcoded "the agent is not wired up yet". It moved with the handler, so the tests
+ * below follow it: the question they ask — does this host claim only what it can do — is
+ * unchanged, and the file that answers it is not.
+ */
+const agent = source('agent.ts');
 
 describe('opening a URL outside the app', () => {
   it('allows the three schemes a link can reasonably use', () => {
@@ -133,10 +142,10 @@ describe('which project a window says it is showing', () => {
 });
 
 describe('the capabilities the desktop host claims', () => {
-  /** What `main.ts` sends to the renderer. */
+  /** What the window's agent sends to the renderer when it answers `ready`. */
   function claimed(): Record<string, boolean> {
-    const match = main.match(/capabilities:\s*\{([^}]*)\}/);
-    expect(match, 'main.ts should send a capabilities message').toBeTruthy();
+    const match = agent.match(/capabilities:\s*\{([^}]*)\}/);
+    expect(match, 'agent.ts should send a capabilities message').toBeTruthy();
     const out: Record<string, boolean> = {};
     for (const [, key, value] of match![1].matchAll(/(\w+)\s*:\s*(true|false)/g)) out[key] = value === 'true';
     return out;
@@ -155,12 +164,20 @@ describe('the capabilities the desktop host claims', () => {
     expect(editor).not.toContain('insertAtCursor');
   });
 
-  it('does not claim showDiff, because the window has no diff viewer', () => {
-    // This flag did not exist until the desktop host needed it. Capabilities was written when
-    // VS Code was the only host, and left showDiff out on the grounds that every host could
-    // show a diff. The first host that could not made that false.
-    expect(claimed().showDiff).toBeUndefined();
-    expect(editor).not.toContain('showDiff');
+  it('claims showDiff, and answers it with a panel the UI draws itself', () => {
+    // There is no diff editor here, so `showDiff` is not an EditorPort method: the agent reads
+    // both sides and sends them as a `diff` message. All three ways to ask for one are answered,
+    // because the flag turns on every "View diff" button at once.
+    expect(claimed().showDiff).toBe(true);
+    expect(agent).toContain("type: 'diff'");
+    for (const message of ['viewDiff', 'viewChange', 'viewChatChange']) expect(agent).toContain(`case '${message}'`);
+  });
+
+  it('answers revert and keep, so the changed-files panel is not a row of dead buttons', () => {
+    for (const message of ['revert', 'revertChatFile', 'revertChat', 'keepChatChanges']) expect(agent).toContain(`case '${message}'`);
+    // And it sends what that panel draws from.
+    expect(agent).toContain("type: 'checkpoint'");
+    expect(agent).toContain("type: 'chatChanges'");
   });
 
   it('does not claim openInTerminal, which needs a terminal emulator it does not have', () => {
@@ -172,9 +189,85 @@ describe('the capabilities the desktop host claims', () => {
     // Capabilities is a promise to the UI, and the UI removes buttons rather than disabling
     // them, so a false claim is a button that does nothing at all.
     for (const [flag, value] of Object.entries(claimed())) {
-      if (!value || flag === 'openInTerminal') continue;
+      // showDiff is the agent's own panel, checked above, not an editor method.
+      if (!value || flag === 'openInTerminal' || flag === 'showDiff') continue;
       expect(editor, `${flag} is claimed, so EditorPort must implement it`).toContain(flag);
     }
+  });
+});
+
+describe('opening a file the renderer names', () => {
+  /*
+   * `shell.openPath` opens whatever it is given with the OS's default handler, and on Windows
+   * that runs an executable. The path arrives from the renderer, which renders Markdown nobody
+   * here controls, so it must be confined to the project before it reaches the OS.
+   */
+  it('confines the path to the project before opening it', () => {
+    const openFile = agent.slice(agent.indexOf('private async openFile('));
+    const body = openFile.slice(0, openFile.indexOf('\n  }\n'));
+    expect(body).toContain('resolveInWorkspace');
+    expect(body.indexOf('resolveInWorkspace')).toBeLessThan(body.indexOf('this.deps.openFile'));
+  });
+
+  it('never hands the renderer\u2019s path to the OS directly from the main process', () => {
+    expect(main).not.toMatch(/openFile\?\.\(message\.path/);
+    expect(main).not.toMatch(/case 'openFile'/);
+  });
+});
+
+describe('the process panel in the desktop window', () => {
+  /*
+   * A process the agent starts keeps printing long after the tool call that started it returned.
+   * The panel is how that output stays visible without the transcript scrolling it away.
+   *
+   * The protocol, the reducer and the panel already existed — the extension has answered these
+   * two messages since the panel was written. The desktop window did not, so it drew an empty
+   * panel and the buttons on it posted messages nothing read.
+   */
+  it('answers the two messages the panel sends', () => {
+    expect(agent).toContain("case 'watchProcess'");
+    expect(agent).toContain("case 'processAction'");
+  });
+
+  it('sends the list when the window loads, not only when a process changes', () => {
+    // A reloaded window is not a restarted app: processes started before the reload are still
+    // running, and a panel that waited for the next event would look empty while they ran.
+    const onReady = agent.match(/private async onReady\([\s\S]*?\n  \}/)?.[0] ?? '';
+    expect(onReady, 'onReady should publish the process list').toContain('this.postProcesses()');
+  });
+
+  it('gathers output on a timer rather than sending every write', () => {
+    // A build tool writes in small pieces many times a second. One message per write is hundreds
+    // a second for output that is read by eye.
+    expect(agent).toContain('PROCESS_FLUSH_MS');
+    expect(agent).toMatch(/processTimer\s*\?\?=\s*setTimeout/);
+  });
+
+  it('sends the buffer already printed when the pane opens', () => {
+    // Opening the pane on a process that has been running for ten minutes should show those ten
+    // minutes, not only what happens next. `reset` tells the pane to replace rather than append.
+    const watch = agent.match(/private watchProcess\([\s\S]*?\n  \}/)?.[0] ?? '';
+    expect(watch).toContain('this.processes.read(id)');
+    expect(watch).toContain('reset: true');
+    // The tail only: an hour of output is far more than a pane can show, and more than a message
+    // should carry.
+    expect(watch).toContain('MAX_LIVE_OUTPUT_CHARS');
+  });
+
+  it('does not handle the terminal action, which this host cannot do', () => {
+    // The capability is unclaimed, so ProcessPanel draws no terminal button and the message is
+    // never sent. Handling it would be answering something the renderer has no way to ask.
+    const action = agent.match(/private async processAction\([\s\S]*?\n  \}/)?.[0] ?? '';
+    expect(action, 'processAction should exist').toContain("case 'stop'");
+    expect(action).not.toContain("case 'terminal'");
+  });
+
+  it('stops listening and drops pending output when the window closes', () => {
+    // The listener holds the agent alive through a manager it no longer owns, and a pending
+    // flush would reach a window that has gone.
+    const dispose = agent.match(/dispose\(\): void \{[\s\S]*?\n  \}/)?.[0] ?? '';
+    expect(dispose).toContain('clearTimeout(this.processTimer)');
+    expect(dispose).toContain('this.offProcessEvents');
   });
 });
 
@@ -212,6 +305,9 @@ describe('the application menu', () => {
       onOpenFolder: () => {},
       recents: [],
       onOpenRecent: () => {},
+      onNewChat: () => {},
+      onOpenSettings: () => {},
+      onSetVoiceKey: () => {},
       ...over,
     });
 
@@ -268,11 +364,21 @@ describe('the application menu', () => {
     expect(file?.submenu?.map((i) => i.role)).not.toContain('quit');
   });
 
-  it('promises nothing the window cannot do', () => {
-    // No "New chat" item: `newChat` is a message the renderer sends *to* the host, and there is
-    // no host-to-renderer equivalent, so the item would have nothing to send. This window has no
-    // session storage either.
-    expect(JSON.stringify(build())).not.toMatch(/New chat/i);
+  it('offers New Chat, which the window can now do', () => {
+    /*
+     * This test used to assert the opposite, and the comment beside it explained why: `newChat`
+     * was a message the renderer sent *to* the host with no host-to-renderer equivalent, so a
+     * menu item would have had nothing to send, and the window had no session storage anyway.
+     *
+     * Both halves stopped being true. The menu is built in the main process, which is where the
+     * agents live (`agentByWebContents`), so the item calls `handle` directly — the same entry
+     * the renderer's own button goes through, no protocol message required. And the window has
+     * had a `SessionStore` since sessions were added.
+     *
+     * Kept rather than deleted: the item exists *because* those two things changed, and a test
+     * that only checked for a label would not say so.
+     */
+    expect(JSON.stringify(build())).toMatch(/New Chat/);
   });
 
   it('opens a README link the allowlist will accept', () => {

@@ -27,6 +27,8 @@ export interface ChatSession {
   resume(message: DisplayMessage | undefined, post: () => void): void;
   /** "Keep planning": puts the plan bar away without starting anything. */
   dismissPlan(): void;
+  /** Closes the diff panel. */
+  closeDiff(): void;
 }
 
 /**
@@ -82,6 +84,9 @@ export function useChatSession({ onLoad }: Options = {}): ChatSession {
       },
       dismissPlan() {
         dispatch({ kind: 'dismissPlan' });
+      },
+      closeDiff() {
+        dispatch({ kind: 'closeDiff' });
       },
     }),
     [state],

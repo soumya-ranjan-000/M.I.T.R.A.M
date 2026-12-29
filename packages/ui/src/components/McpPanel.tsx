@@ -33,8 +33,8 @@ function summary(server: McpServerView): string {
 /**
  * The MCP servers panel: what is configured, whether it connected, and the actions for each one.
  *
- * Adding a server and setting its key happen in the extension host, through VS Code's own
- * prompts, so an API key is never typed into this webview.
+ * Adding a server and setting its key happen in the host, through its own prompts — VS Code's in
+ * the extension, a separate key window on desktop — so an API key is never typed into this UI.
  */
 export function McpPanel({ servers, presets, problems, onClose }: Props) {
   const post = usePost();
@@ -156,7 +156,7 @@ export function McpPanel({ servers, presets, problems, onClose }: Props) {
 
         <div className="mcp-foot">
           Tools from a server need your approval before they run, and their results are treated as untrusted data. API keys and sign-ins are kept
-          in VS Code's secret storage.
+          in this machine's secure storage, never in a settings file.
         </div>
       </div>
     </div>

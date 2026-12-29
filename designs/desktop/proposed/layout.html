@@ -18,6 +18,9 @@
       ?state=empty|active    (default: empty)
       ?theme=dark|light|high-contrast|high-contrast-light|system
       ?caps=all|none         (default: all)
+      ?dock=output|closed    (default: closed)
+      ?pty=1                 adds the interactive Terminal tab — see the note on .dock-tab
+      ?menu=workspace        opens the folder menu under the workspace pill
   -->
   <style>
     * { box-sizing: border-box; }
@@ -41,11 +44,12 @@
     .window {
       height: 100%;
       display: grid;
-      grid-template-rows: 36px 1fr 24px;
+      grid-template-rows: 36px 1fr auto 24px;
       grid-template-columns: 280px 1fr 360px;
       grid-template-areas:
         'title  title   title'
         'rail   main    panel'
+        'rail   dock    dock'
         'status status  status';
     }
 
@@ -330,6 +334,122 @@
     .proc .row button { font-size: 11px; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--vscode-input-border); color: var(--vscode-descriptionForeground); }
     .proc .row button:hover { background: var(--vscode-toolbar-hoverBackground); }
 
+    /* ---------- Workspace menu ---------- */
+    /*
+      What the pill opens. This is the answer to "how do I work on two folders at once", and the
+      answer is deliberately *windows*, not tabs or a multi-root tree.
+
+      `resolveInWorkspace` (workspaceGuard.ts:14) assumes exactly one root, and that assumption is
+      what keeps the agent from writing outside the folder you opened. A multi-root window would
+      have to loosen it — so a second folder gets a second window, each with its own agent, its own
+      approval rules and its own processes. Switching here opens or focuses a window; it never
+      changes what *this* window is pointed at, because a run in progress is scoped to this root.
+    */
+    .menu {
+      position: absolute;
+      top: 34px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 340px;
+      padding: 4px;
+      border-radius: 8px;
+      background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+      border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border));
+      box-shadow: 0 8px 28px var(--vscode-widget-shadow);
+      z-index: 20;
+      -webkit-app-region: no-drag;
+    }
+    .menu-heading { padding: 8px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--vscode-descriptionForeground); }
+    .menu-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border-radius: 5px; text-align: left; font-size: 12px; }
+    .menu-item:hover { background: var(--vscode-list-hoverBackground); }
+    .menu-item .where { display: block; font-size: 11px; color: var(--vscode-descriptionForeground); }
+    .menu-item .kbd { margin-left: auto; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--vscode-keybindingLabel-background); border: 1px solid var(--vscode-keybindingLabel-border); }
+    /* "This window" rather than a tick: the pill already says which folder you are in, and a tick
+       would imply the others could be ticked too — which is the multi-root idea this rejects. */
+    .menu-item .here { margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); }
+    .menu-sep { height: 1px; margin: 4px 6px; background: var(--vscode-panel-border); }
+
+    /* ---------- Bottom dock ---------- */
+    /*
+      Where a command's output goes. Today it goes into the transcript as a tool card, which is
+      right for `npm test` — it answers a question the model asked — and wrong for `npm run dev`,
+      which keeps printing for an hour and scrolls the conversation away under itself.
+
+      The dock spans `main` and `panel` but NOT `rail`: the session list is the one thing that
+      should never be covered by output, since it is how you leave a run that is going badly.
+
+      It is a row of its own in the grid rather than an overlay, so opening it shortens the
+      transcript instead of hiding the end of it. `auto` means a closed dock costs nothing — the
+      same reasoning as `.app-rail:empty` in the shipped CSS.
+    */
+    .dock {
+      grid-area: dock;
+      display: flex;
+      flex-direction: column;
+      height: 220px;
+      min-height: 0;
+      background: var(--vscode-panel-background, var(--vscode-editor-background));
+      border-top: 1px solid var(--vscode-panel-border);
+    }
+    .dock-tabs { display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--vscode-panel-border); }
+    .dock-tab {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 10px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--vscode-descriptionForeground);
+      border-bottom: 1px solid transparent;
+    }
+    .dock-tab.active { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
+    .dock-tabs .spacer { flex: 1; }
+    .dock-tabs .actions { display: flex; gap: 2px; }
+    .dock-tabs .actions button { padding: 4px; border-radius: 4px; opacity: 0.8; }
+    .dock-tabs .actions button:hover { background: var(--vscode-toolbar-hoverBackground); opacity: 1; }
+
+    /* Which process is being shown. A chat can have several running at once — ProcessManager
+       allows eight — so the pane needs a selector, not just a stream. The id (p1, p2…) is the
+       name the agent itself uses, so showing it keeps the two vocabularies the same. */
+    .dock-picker { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border); font-size: 12px; }
+    .dock-picker .proc-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 11px;
+      font-size: 11px;
+      border: 1px solid var(--vscode-input-border);
+      color: var(--vscode-descriptionForeground);
+    }
+    .dock-picker .proc-chip.active { color: var(--vscode-foreground); background: var(--vscode-input-background); }
+    .dock-picker .proc-chip .id { font-family: var(--vscode-editor-font-family); opacity: 0.7; }
+    .dock-picker .spacer { flex: 1; }
+    .dock-picker .exit { font-size: 11px; color: var(--vscode-descriptionForeground); }
+
+    .dock-pane {
+      flex: 1;
+      overflow-y: auto;
+      min-height: 0;
+      margin: 0;
+      padding: 8px 12px;
+      font-family: var(--vscode-editor-font-family);
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      background: var(--vscode-terminal-background, var(--vscode-editor-background));
+    }
+    .dock-pane .dim { color: var(--vscode-descriptionForeground); }
+    .dock-pane .g { color: var(--vscode-terminal-ansiGreen); }
+    .dock-pane .y { color: var(--vscode-terminal-ansiYellow); }
+    .dock-pane .c { color: var(--vscode-terminal-ansiCyan); }
+
+    /* The prompt line only exists in the interactive terminal, which is why it is gated. An
+       output viewer that drew a prompt would be lying about what it can do. */
+    .dock-prompt { display: flex; gap: 8px; padding: 2px 12px 10px; font-family: var(--vscode-editor-font-family); font-size: 12px; }
+    .dock-prompt .caret { width: 7px; height: 15px; background: var(--vscode-foreground); opacity: 0.8; }
+
     /* ---------- Status bar ---------- */
     /* Usage lives here instead of in the transcript, where it currently competes with content. */
     .statusbar {
@@ -365,6 +485,43 @@
         <span class="sep">/</span>
         <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><circle cx="12" cy="6" r="1.6"/><path d="M4 5.6v4.8M5.6 4h3.6a2 2 0 0 1 2 2v.3"/></svg>
         <span class="branch">master</span>
+        <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="opacity:.6"><path d="M4 6.5L8 10.5l4-4"/></svg>
+      </div>
+
+      <!--
+        One folder per window. Switching here opens or focuses another window — it does not change
+        what this one is pointed at, because a run in progress is scoped to this root and its
+        approvals belong to it.
+      -->
+      <div class="menu hidden" id="workspace-menu">
+        <div class="menu-heading">Open folders</div>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3h4l1 1.5h8V13H1.5z" opacity=".85"/></svg>
+          <span>M.I.T.R.A.M<span class="where">~/Dev/my_projects</span></span>
+          <span class="here">This window</span>
+        </button>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3h4l1 1.5h8V13H1.5z" opacity=".85"/></svg>
+          <span>api<span class="where">~/work</span></span>
+        </button>
+
+        <div class="menu-sep"></div>
+        <div class="menu-heading">Recent</div>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>
+          <span>api<span class="where">~/side</span></span>
+        </button>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>
+          <span>dotfiles<span class="where">~</span></span>
+        </button>
+
+        <div class="menu-sep"></div>
+        <button class="menu-item">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.5 4.5h4l1 1.5h8v7h-13z"/><path d="M8 8v4M6 10h4"/></svg>
+          Open Folder…
+          <span class="kbd">Ctrl O</span>
+        </button>
       </div>
 
       <div class="window-controls">
@@ -602,6 +759,59 @@
       </div>
     </div>
 
+    <!-- ===================== Bottom dock ===================== -->
+    <!--
+      Output, not a terminal. The distinction is the whole design question and is argued in the
+      README: this pane shows what a process the *agent* started is printing, fed by the same
+      ProcessManager events the extension's pseudoterminal already uses. Nothing is typed into it.
+
+      The Terminal tab below only appears with ?pty=1, because an interactive shell needs node-pty
+      and that is a decision, not a detail. Showing it greyed out would break the rule the rest of
+      this mockup follows: what the host cannot do is absent, not disabled.
+    -->
+    <div class="dock hidden" id="dock">
+      <div class="dock-tabs">
+        <button class="dock-tab active">Output</button>
+        <button class="dock-tab pty-only">Terminal</button>
+        <span class="spacer"></span>
+        <span class="actions">
+          <button title="Scroll to bottom"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3v8M4.5 7.5L8 11l3.5-3.5"/></svg></button>
+          <button title="Clear"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 5h10M6.5 5V3.5h3V5M5 5l.7 8.5h4.6L11 5"/></svg></button>
+          <button id="dock-close" title="Close panel"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </span>
+      </div>
+
+      <!--
+        A chat can have eight processes running at once, so the pane needs to say which one it is
+        showing. The ids are p1, p2… — the same names the agent uses in its own tool calls, so the
+        two vocabularies stay identical.
+      -->
+      <div class="dock-picker">
+        <button class="proc-chip active"><span class="dot run"></span> npm run dev <span class="id">p1</span></button>
+        <button class="proc-chip"><span class="dot done"></span> npm run typecheck <span class="id">p2</span></button>
+        <span class="spacer"></span>
+        <span class="exit">running · 12 min</span>
+      </div>
+
+      <pre class="dock-pane" id="dock-pane"><span class="dim">$ npm run dev</span>
+
+<span class="c">VITE v5.4.11</span>  ready in <span class="g">412 ms</span>
+
+  ➜  Local:   <span class="c">http://localhost:5173/</span>
+  ➜  press <span class="dim">h + enter</span> to show help
+
+<span class="dim">12:04:18</span> <span class="g">[vite]</span> hmr update /src/components/Composer.tsx
+<span class="dim">12:04:31</span> <span class="g">[vite]</span> hmr update /src/styles.css
+<span class="dim">12:05:02</span> <span class="y">[vite]</span> page reload src/main.tsx</pre>
+
+      <!-- Only with ?pty=1: a real shell takes typed input, so it draws a prompt. -->
+      <div class="dock-prompt pty-only hidden" id="dock-prompt">
+        <span class="g">~/M.I.T.R.A.M</span>
+        <span>$</span>
+        <span class="caret"></span>
+      </div>
+    </div>
+
     <!-- ===================== Status bar ===================== -->
     <div class="statusbar">
       <span class="item">
@@ -640,6 +850,31 @@
         el.style.pointerEvents = 'none';
       }
     }
+
+    // The dock is a row in the grid, so a closed one costs no height rather than being hidden
+    // behind the transcript.
+    if (params.get('dock') === 'output') document.getElementById('dock').classList.remove('hidden');
+    document.getElementById('dock-close').onclick = () =>
+      document.getElementById('dock').classList.add('hidden');
+
+    // The interactive terminal is absent until it is built, for the same reason "Open in terminal"
+    // is absent when the host cannot do it. node-pty is a native dependency and a real decision;
+    // a greyed-out tab would promise something the app has no way to deliver.
+    if (params.get('pty') === '1') {
+      document.getElementById('dock-prompt').classList.remove('hidden');
+    } else {
+      for (const el of document.querySelectorAll('.pty-only')) el.remove();
+    }
+
+    // The folder menu. One folder per window, so this opens or focuses windows — it never
+    // re-points the window you are in.
+    const menu = document.getElementById('workspace-menu');
+    if (params.get('menu') === 'workspace') menu.classList.remove('hidden');
+    document.querySelector('.workspace-pill').onclick = () => menu.classList.toggle('hidden');
+
+    // The output pane follows a running process, so it opens scrolled to the newest line.
+    const pane = document.getElementById('dock-pane');
+    if (pane) pane.scrollTop = pane.scrollHeight;
   </script>
 </body>
 </html>

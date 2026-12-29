@@ -41,6 +41,15 @@ interface MenuOptions {
    */
   recents: readonly { label: string; path: string }[];
   onOpenRecent: (projectRoot: string) => void;
+  /** Starts a new chat in the focused window. */
+  onNewChat: () => void;
+  /** Opens the settings file. */
+  onOpenSettings: () => void;
+  /**
+   * Asks for the transcription endpoint's key. The extension has a command for this; here there
+   * is no command palette, and the key must go through the key window rather than a settings file.
+   */
+  onSetVoiceKey: () => void;
 }
 
 export function buildMenuTemplate({
@@ -51,6 +60,9 @@ export function buildMenuTemplate({
   onOpenFolder,
   recents,
   onOpenRecent,
+  onNewChat,
+  onOpenSettings,
+  onSetVoiceKey,
 }: MenuOptions): MenuItemConstructorOptions[] {
   const viewItems: MenuItemConstructorOptions[] = [
     { role: 'resetZoom' },
@@ -71,6 +83,12 @@ export function buildMenuTemplate({
     {
       label: '&File',
       submenu: [
+        // Ctrl+N starts a chat rather than opening a window, which is the reading the rest of
+        // the app supports: a window is a project, and a chat is a piece of work inside one.
+        // A second window is `Open Folder…` below, because that is the only thing that makes
+        // one — one folder per window, deliberately.
+        { label: 'New Chat', accelerator: 'CmdOrCtrl+N', click: onNewChat },
+        { type: 'separator' },
         { label: 'Open Folder…', accelerator: 'CmdOrCtrl+O', click: onOpenFolder },
         {
           label: 'Open Recent',
@@ -81,10 +99,16 @@ export function buildMenuTemplate({
           submenu: recents.map(({ label, path }) => ({ label, click: () => onOpenRecent(path) })),
         },
         { type: 'separator' },
-        // No "New chat" item. `newChat` is a message the renderer sends *to* the host, and there
-        // is no host-to-renderer equivalent — so an item here would have nothing to send. This
-        // window has no session storage either, so it would be a menu entry promising something
-        // the app cannot yet do.
+        // Reachable before anything goes wrong. The renderer offers Settings too, but its other
+        // entry point is an error box — and the one setting with no default, `endpoint`, is the
+        // reason that error appears. A first run should not have to fail to find it.
+        //
+        // macOS would put this under the app menu rather than File. That menu is built by
+        // Electron's `appMenu` role, which takes no extra items, so it lives here on every
+        // platform instead of being absent on one.
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: onOpenSettings },
+        { label: 'Set Voice API Key…', click: onSetVoiceKey },
+        { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
       ],
     },
@@ -107,4 +131,52 @@ export function buildMenuTemplate({
       submenu: [{ label: `About ${appName}`, click: onOpenReadme }],
     },
   ];
+}
+
+interface WorkspaceMenuOptions {
+  /** Folders open in a window right now, already labelled; `current` is the window asking. */
+  open: readonly { label: string; path: string; current: boolean }[];
+  /** Recently opened folders, most recent first, already labelled. Ones that are open are dropped here. */
+  recents: readonly { label: string; path: string }[];
+  /** Opens a folder, or focuses the window already showing it. */
+  onOpen: (projectRoot: string) => void;
+  onOpenFolder: () => void;
+}
+
+/**
+ * The folder menu under the title bar's pill: how a second project is opened from inside a window.
+ *
+ * Open folders first, then recents, then Open Folder…. Choosing one opens or focuses *that*
+ * project's window; it never re-points the window it was chosen from, because a run in progress
+ * and its approvals belong to this window's folder. The window asking is shown but not offered,
+ * named "this window" rather than ticked: a tick would suggest several could be ticked, which is
+ * the multi-root idea one-folder-per-window rejects.
+ */
+export function buildWorkspaceMenuTemplate({ open, recents, onOpen, onOpenFolder }: WorkspaceMenuOptions): MenuItemConstructorOptions[] {
+  const openPaths = new Set(open.map((entry) => entry.path));
+  const closedRecents = recents.filter((entry) => !openPaths.has(entry.path));
+  const items: MenuItemConstructorOptions[] = [];
+
+  if (open.length > 0) {
+    items.push({ label: 'Open folders', enabled: false });
+    // The current window first, so the list starts with where you are.
+    for (const entry of [...open].sort((a, b) => Number(b.current) - Number(a.current))) {
+      items.push(
+        entry.current
+          ? { label: `${entry.label} — this window`, enabled: false }
+          : { label: entry.label, click: () => onOpen(entry.path) },
+      );
+    }
+  }
+
+  if (closedRecents.length > 0) {
+    if (items.length > 0) items.push({ type: 'separator' });
+    items.push({ label: 'Recent', enabled: false });
+    for (const entry of closedRecents) items.push({ label: entry.label, click: () => onOpen(entry.path) });
+  }
+
+  if (items.length > 0) items.push({ type: 'separator' });
+  // Shown for its shortcut only: the application menu owns Ctrl+O, and a popup does not register it.
+  items.push({ label: 'Open Folder…', accelerator: 'CmdOrCtrl+O', registerAccelerator: false, click: onOpenFolder });
+  return items;
 }

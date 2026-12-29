@@ -16,7 +16,7 @@ import { ChatViewProvider } from './webview/ChatViewProvider';
 import { ProposalContentProvider } from './webview/ProposalContentProvider';
 import { createConfigPort, createKeyValuePort, createPathsPort, createSecretsPort } from './ports/vscodePorts';
 
-export function activate(context: vscode.ExtensionContext): void {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
   // Settings are read through this on every call, so a change applies to a run already working.
   const config = createConfigPort();
   const secrets = new SecretStore(createSecretsPort(context.secrets));
@@ -34,6 +34,17 @@ export function activate(context: vscode.ExtensionContext): void {
   // Running an MCP server means running a program, so trust is per project too.
   const mcpTrust = new McpTrustStore(createKeyValuePort(context.workspaceState));
   const mcpConfig = new McpConfigStore(config);
+  try {
+    const migratedFigmaServers = await mcpConfig.migrateLegacyFigmaAuth();
+    if (migratedFigmaServers.length) {
+      await Promise.all(migratedFigmaServers.map((id) => secrets.clearMcpKey(id)));
+      void vscode.window.showInformationMessage('M.I.T.R.A.M: Figma now uses browser sign-in. Reconnect and sign in when prompted.');
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    logger.error(`mcp: could not migrate Figma authentication: ${detail}`);
+    void vscode.window.showErrorMessage(`M.I.T.R.A.M: Could not update Figma MCP sign-in settings. ${detail}`);
+  }
   // Declared before the manager because its onChange closes over it, and assigned just below.
   // The optional call matters: a status change during construction would otherwise be a
   // temporal dead zone error, which activation reports as the whole extension failing to load.
@@ -78,6 +89,7 @@ export function activate(context: vscode.ExtensionContext): void {
     mcp,
     mcpConfig,
     mcpTrust,
+    path.join(context.globalStorageUri.fsPath, 'knowledge-base'),
   );
 
   context.subscriptions.push(

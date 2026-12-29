@@ -3,6 +3,7 @@ import {
   applyChatAction,
   applyHostMessage,
   initialChatState,
+  isPendingApproval,
   isTranscriptEvent,
   type ChatState,
 } from '@mitram/core/protocol/chatState';
@@ -339,5 +340,38 @@ describe('the state is not shared between chats', () => {
     after([{ type: 'streamDelta', text: 'Hello' }], before);
     expect(before.statusNote).toBe('Thinking…');
     expect(before.messages).toEqual([]);
+  });
+});
+
+describe('the diff panel', () => {
+  const diff = { path: 'a.ts', what: 'proposed change', before: 'x', after: 'y', approvalId: 'call-1' };
+
+  it('opens on the host\u2019s diff and closes when asked', () => {
+    const open = after([{ type: 'diff', diff }]);
+    expect(open.diff).toEqual(diff);
+    expect(applyChatAction(open, { kind: 'closeDiff' }).diff).toBeNull();
+  });
+
+  it('closes when a different chat is loaded, since it belongs to the one it was opened from', () => {
+    const open = after([{ type: 'diff', diff }]);
+    expect(after([{ type: 'loadMessages', messages: [] }], open).diff).toBeNull();
+  });
+});
+
+describe('isPendingApproval', () => {
+  const tool = (id: string, status: 'pending' | 'ok', steps?: { id: string; status: 'pending' | 'ok' }[]): DisplayMessage =>
+    ({ role: 'tool', id, name: 'edit_file', summary: '', status, ...(steps ? { steps: steps.map((s) => ({ ...s, name: 'edit_file', summary: '' })) } : {}) }) as DisplayMessage;
+
+  it('is true only while the call is waiting', () => {
+    expect(isPendingApproval([tool('a', 'pending')], 'a')).toBe(true);
+    expect(isPendingApproval([tool('a', 'ok')], 'a')).toBe(false);
+  });
+
+  it('finds a sub-agent\u2019s call too, whose approval is asked in the same place', () => {
+    expect(isPendingApproval([tool('sub', 'ok', [{ id: 'inner', status: 'pending' }])], 'inner')).toBe(true);
+  });
+
+  it('is false for an id the transcript does not hold', () => {
+    expect(isPendingApproval([tool('a', 'pending')], 'other')).toBe(false);
   });
 });

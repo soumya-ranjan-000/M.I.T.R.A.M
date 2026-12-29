@@ -29,3 +29,21 @@ export function isSafeExternal(url: string): boolean {
     return false;
   }
 }
+
+/**
+ * Whether a window may have a browser permission it asked for.
+ *
+ * Electron's default is to grant **everything** — with no handler installed, a page that calls
+ * `getUserMedia` gets the microphone without a prompt, and the same goes for the camera, location
+ * and notifications. This window renders Markdown from sources nobody here controls, so the
+ * default is the wrong one: an XSS bug in rendered content would be a page that can listen.
+ *
+ * So: nothing, except the microphone — audio only, never video — and only while the host has
+ * itself started a recording in that window. The UI uses no other permission; copying goes
+ * through the host.
+ */
+export function permissionAllowed(permission: string, mediaTypes: readonly string[] | undefined, micAllowed: boolean): boolean {
+  if (permission !== 'media' || !micAllowed) return false;
+  // An empty list is a request that names nothing, which is not a request for audio.
+  return !!mediaTypes && mediaTypes.length > 0 && mediaTypes.every((type) => type === 'audio');
+}

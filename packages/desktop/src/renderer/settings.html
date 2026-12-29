@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!--
+    The settings window. Same CSP as the chat and prompt windows: no 'unsafe-inline', no
+    connect-src, nothing from the network. Test connection runs in the main process, so this page
+    never talks to an endpoint and never holds a stored key.
+
+    Static markup, filled through `textContent` by settings.js. Nothing is interpolated.
+  -->
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+  />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="assets/standalone.css" />
+  <link rel="stylesheet" href="settings.css" />
+  <title>Settings</title>
+</head>
+<body>
+  <div class="layout">
+    <nav aria-label="Settings">
+      <button type="button" class="nav-item on" data-section="providers" aria-current="page">Providers</button>
+      <button type="button" class="nav-item" data-section="approvals">Approvals</button>
+      <button type="button" class="nav-item" data-section="editor">Editor</button>
+      <button type="button" class="nav-item" data-section="notifications">Notifications</button>
+      <span class="spacer"></span>
+      <button type="button" class="link" id="open-file">Open settings file…</button>
+    </nav>
+
+    <main>
+      <section data-section="providers">
+      <div class="welcome" id="welcome" hidden>
+        <strong>Connect a model to get started</strong>
+        <ol>
+          <li>Enter your endpoint and the name of your deployment.</li>
+          <li>Add your API key.</li>
+          <li>Press <b>Save</b>. The connection is tested straight away.</li>
+        </ol>
+      </div>
+
+      <h1>Providers</h1>
+      <p class="lede">Where requests go. M.I.T.R.A.M talks to your own endpoints with your own keys, and to nothing else.</p>
+
+      <form class="card" id="foundry" data-provider="foundry" autocomplete="off">
+        <h2>Azure AI Foundry — Claude</h2>
+        <div class="sub">An endpoint like <code>https://&lt;resource&gt;.services.ai.azure.com/anthropic/</code></div>
+
+        <div class="field">
+          <label for="foundry-endpoint">Endpoint</label>
+          <input id="foundry-endpoint" name="endpoint" type="text" class="mono" spellcheck="false"
+                 placeholder="https://my-resource.services.ai.azure.com/anthropic/" />
+        </div>
+        <div class="field">
+          <label for="foundry-model">Model (deployment name)</label>
+          <input id="foundry-model" name="model" type="text" class="mono" spellcheck="false" placeholder="claude-opus-5-5" />
+        </div>
+        <div class="field">
+          <label for="foundry-key">API key</label>
+          <div class="keyrow">
+            <input id="foundry-key" name="key" type="password" placeholder="Paste a key" spellcheck="false" />
+            <span class="pill" data-role="pill"></span>
+            <button type="button" class="btn secondary" data-role="clear">Clear</button>
+          </div>
+          <div class="notice" data-role="no-keychain" hidden></div>
+        </div>
+
+        <p class="problem" data-role="problem" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" class="btn" data-role="save">Save</button>
+          <button type="button" class="btn secondary" data-role="test">Test connection</button>
+        </div>
+        <div class="result" data-role="result" role="status" hidden>
+          <strong data-role="result-title"></strong>
+          <span class="meta" data-role="result-detail"></span>
+        </div>
+      </form>
+
+      <div class="card collapsed" id="openai-closed">
+        <div>
+          <h2>OpenAI-compatible</h2>
+          <div class="sub">Azure OpenAI, OpenAI, or a local server. Not configured.</div>
+        </div>
+        <button type="button" class="btn secondary" id="openai-add">Add…</button>
+      </div>
+
+      <form class="card" id="openai" data-provider="openai" autocomplete="off" hidden>
+        <h2>OpenAI-compatible</h2>
+        <div class="sub">Azure OpenAI (<code>https://&lt;resource&gt;.openai.azure.com/</code>), OpenAI, or any compatible server.</div>
+
+        <div class="field">
+          <label for="openai-endpoint">Endpoint</label>
+          <input id="openai-endpoint" name="endpoint" type="text" class="mono" spellcheck="false"
+                 placeholder="https://my-resource.openai.azure.com/" />
+        </div>
+        <div class="field">
+          <label for="openai-models">Models (deployment names, separated by commas)</label>
+          <input id="openai-models" name="models" type="text" class="mono" spellcheck="false" placeholder="gpt-5, gpt-5-mini" />
+          <div class="hint">The first one is used to test the connection.</div>
+        </div>
+        <div class="field">
+          <label for="openai-apiVersion">API version (Azure only)</label>
+          <input id="openai-apiVersion" name="apiVersion" type="text" class="mono" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="openai-key">API key</label>
+          <div class="keyrow">
+            <input id="openai-key" name="key" type="password" placeholder="Paste a key" spellcheck="false" />
+            <span class="pill" data-role="pill"></span>
+            <button type="button" class="btn secondary" data-role="clear">Clear</button>
+          </div>
+          <div class="notice" data-role="no-keychain" hidden></div>
+        </div>
+
+        <p class="problem" data-role="problem" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" class="btn" data-role="save">Save</button>
+          <button type="button" class="btn secondary" data-role="test">Test connection</button>
+        </div>
+        <div class="result" data-role="result" role="status" hidden>
+          <strong data-role="result-title"></strong>
+          <span class="meta" data-role="result-detail"></span>
+        </div>
+      </form>
+
+      <p class="foot" id="foot">Keys are encrypted by your operating system's keychain. This window can replace or clear a key, and never shows one.</p>
+      </section>
+
+      <section data-section="approvals" hidden>
+        <h1>Approvals</h1>
+        <p class="lede">What the agent may do without asking. By default it asks before every edit and every command.</p>
+        <div class="card">
+          <div class="toggle">
+            <div>
+              <h3 id="agentic-label">Agentic mode</h3>
+              <p>Run MCP tools without asking, except calls that look destructive. Edits and commands still ask.</p>
+            </div>
+            <button type="button" class="switch" role="switch" id="agenticMode" data-toggle="agenticMode" aria-checked="false" aria-labelledby="agentic-label"></button>
+          </div>
+          <div class="toggle">
+            <div>
+              <h3 id="all-label">Approve everything</h3>
+              <p><span class="warn">Never asks before any tool call.</span> Commands you have blocked stay blocked. Applies to every project on this machine, and no project can turn it on.</p>
+            </div>
+            <button type="button" class="switch" role="switch" id="autoApproveAll" data-toggle="autoApproveAll" aria-checked="false" aria-labelledby="all-label"></button>
+          </div>
+          <p class="notice-line" data-notice="approvals" role="status" hidden></p>
+        </div>
+        <div class="card">
+          <h2>Always-allowed commands</h2>
+          <div class="sub" id="rules-sub">Saved from <b>Always allow</b> on an approval. These apply to this project only.</div>
+          <ul class="rules" id="rules"></ul>
+          <p class="empty" id="rules-empty" hidden></p>
+        </div>
+      </section>
+
+      <section data-section="editor" hidden>
+        <h1>Editor</h1>
+        <p class="lede">What happens when you click a file name on a card.</p>
+        <form class="card" id="editor" autocomplete="off">
+          <div class="field">
+            <label for="editor-command">Editor command</label>
+            <input id="editor-command" name="command" type="text" class="mono" spellcheck="false" placeholder="code -g {path}:{line}" />
+            <div class="hint">Leave it empty to open files with your system's default app, which cannot jump to a line. <code>{path}</code> and <code>{line}</code> are filled in for you.</div>
+            <div class="chips" id="editor-presets"></div>
+          </div>
+          <div class="notice">This command is run on your machine, so it is read from <b>your</b> settings only. A <code>.mitram/settings.json</code> inside a project is ignored for it. It is started directly, not through a shell, so a file name containing spaces or <code>;</code> cannot run anything else.</div>
+          <p class="notice-line" data-notice="editor" role="status" hidden></p>
+          <div class="actions"><button type="submit" class="btn">Save</button></div>
+        </form>
+      </section>
+
+      <section data-section="notifications" hidden>
+        <h1>Notifications</h1>
+        <p class="lede">When M.I.T.R.A.M tells you something while you are in another window.</p>
+        <div class="card">
+          <div class="toggle">
+            <div>
+              <h3 id="notify-label">When I'm away</h3>
+              <p>An operating-system notification for an approval, a finished run, a pause or an error, only when this window is not in front.</p>
+            </div>
+            <button type="button" class="switch" role="switch" id="notifications" data-toggle="notifications" aria-checked="false" aria-labelledby="notify-label"></button>
+          </div>
+          <p class="notice-line" data-notice="notifications" role="status" hidden></p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="settings.js"></script>
+</body>
+</html>

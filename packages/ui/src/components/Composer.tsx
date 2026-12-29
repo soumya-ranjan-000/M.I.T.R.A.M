@@ -16,6 +16,8 @@ import {
 import { SlashCommand, suggestSlash } from '@mitram/core/protocol/slashCommands';
 import { ImageSource, fileUris, rawToSource, toAttachment, toBase64, transferFiles } from '../images';
 import { useHostMessage, usePost } from '../TransportContext';
+import { startRecording, type Recording } from '../voiceRecorder';
+import { toBase64 as bytesToBase64 } from '@mitram/core/voice/wav';
 import { FileChip, ImageChip } from './Attachments';
 import { Icon } from './Icon';
 
@@ -65,6 +67,12 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
   const [attachOpen, setAttachOpen] = useState(false);
   // The host listens through the browser (a webview has no microphone) and tells us what happens.
   const [listening, setListening] = useState(false);
+  /**
+   * Set while this window is recording itself, which only happens when the host asked with
+   * `voiceRecord`. Otherwise listening means a page in the browser is doing it.
+   */
+  const recordingRef = useRef<Recording | null>(null);
+  const [recordingHere, setRecordingHere] = useState(false);
   // Kept in refs too, so attachments added by overlapping pastes or host replies count each other.
   const imagesRef = useRef<ImageAttachment[]>([]);
   const filesRef = useRef<FileAttachment[]>([]);
@@ -82,16 +90,56 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
       void addImages(msg.images.map(rawToSource));
     } else if (msg.type === 'voiceState') {
       setListening(msg.state === 'listening');
+      // The host has stopped listening — a cancel, or a result arrived — so a recording still
+      // going here belongs to nothing.
+      if (msg.state === 'idle') stopRecordingHere(false);
+    } else if (msg.type === 'voiceRecord') {
+      void recordHere(msg.maxSeconds);
     } else if (msg.type === 'voiceResult') {
       // Added to what is already typed, never sent: the person reviews it first.
       setText((prev) => (prev && !/\s$/.test(prev) ? `${prev} ` : prev) + msg.text);
       setListening(false);
       textareaRef.current?.focus();
     } else if (msg.type === 'voiceError') {
+      stopRecordingHere(false);
       setListening(false);
       setHint(msg.message);
     }
   });
+
+  /** Records in this window and sends the audio to the host, which transcribes it. */
+  async function recordHere(maxSeconds: number) {
+    recordingRef.current?.cancel();
+    setRecordingHere(true);
+    const recording = await startRecording({
+      maxSeconds,
+      onDone: (result) => {
+        recordingRef.current = null;
+        setRecordingHere(false);
+        if ('wav' in result) {
+          post({ type: 'voiceAudio', data: bytesToBase64(result.wav) });
+        } else {
+          // Told to the host, so it stops waiting and lets the microphone go.
+          post({ type: 'voiceCancel' });
+          setListening(false);
+          setHint(result.error);
+        }
+      },
+    });
+    recordingRef.current = recording;
+  }
+
+  function stopRecordingHere(deliver: boolean) {
+    const recording = recordingRef.current;
+    if (!recording) return;
+    recordingRef.current = null;
+    setRecordingHere(false);
+    if (deliver) recording.stop();
+    else recording.cancel();
+  }
+
+  // A recording must not outlive the composer: the microphone would stay open with nothing to stop it.
+  useEffect(() => () => recordingRef.current?.cancel(), []);
 
   useEffect(() => {
     if (!hint) return;
@@ -463,10 +511,21 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
             <span className="spacer" />
             <button
               className={`tool-btn icon mic${listening ? ' on listening' : ''}`}
-              onClick={() => post({ type: listening ? 'voiceCancel' : 'voiceStart' })}
+              onClick={() => {
+                // Recording here, the button is how you say you have finished, so it sends;
+                // listening in a browser page, the page has its own buttons and this cancels.
+                if (recordingHere) stopRecordingHere(true);
+                else post({ type: listening ? 'voiceCancel' : 'voiceStart' });
+              }}
               aria-pressed={listening}
-              title={listening ? 'Listening in your browser. Click to cancel.' : 'Speak your prompt. A page opens in your browser to listen.'}
-              aria-label={listening ? 'Cancel voice input' : 'Voice input'}
+              title={
+                recordingHere
+                  ? 'Listening. Click to stop and transcribe, or just pause.'
+                  : listening
+                    ? 'Listening in your browser. Click to cancel.'
+                    : 'Speak your prompt.'
+              }
+              aria-label={recordingHere ? 'Stop and transcribe' : listening ? 'Cancel voice input' : 'Voice input'}
             >
               <Icon name="mic" size={14} />
             </button>
@@ -492,7 +551,7 @@ export function Composer({ busy, agentState, activeFile, hasSelection, planMode,
       <div className="composer-foot">
         {listening ? (
           <span className="hint listening-hint" role="status">
-            Listening in your browser… speak, then return here
+            {recordingHere ? 'Listening… speak, then pause or click the microphone' : 'Listening in your browser… speak, then return here'}
           </span>
         ) : (
           <span className="hint">Enter to send · Shift+Enter for a new line</span>

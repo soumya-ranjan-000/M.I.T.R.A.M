@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildMenuTemplate } from '../packages/desktop/src/menu';
 import {
   addRecent,
+  folderFromArgv,
   MAX_RECENTS,
   pruneMissing,
   readRecents,
@@ -148,6 +149,9 @@ describe('the File menu', () => {
       onOpenFolder: () => {},
       recents,
       onOpenRecent,
+      onNewChat: () => {},
+      onOpenSettings: () => {},
+      onSetVoiceKey: () => {},
     });
 
   const fileMenu = (template: unknown[]) =>
@@ -156,6 +160,44 @@ describe('the File menu', () => {
   it('offers Open Folder on the key every application uses for it', () => {
     const open = fileMenu(build()).find((i) => String(i.label).startsWith('Open Folder'));
     expect(open?.accelerator).toBe('CmdOrCtrl+O');
+  });
+
+  it('starts a chat on Ctrl+N, and a window only on Ctrl+O', () => {
+    // The two keys mean different things here, and the difference is the whole model: a window
+    // is a project, a chat is a piece of work inside one. Ctrl+N making a second window would
+    // say projects are cheap and chats are not, which is backwards.
+    const newChat = fileMenu(build()).find((i) => i.label === 'New Chat');
+    expect(newChat?.accelerator).toBe('CmdOrCtrl+N');
+  });
+
+  it('offers Settings before anything has gone wrong', () => {
+    // The renderer offers Settings too, but its other entry point is an error box — and the one
+    // setting with no default, `endpoint`, is the reason that error appears. A first run should
+    // not have to fail in order to find where settings live.
+    const settings = fileMenu(build()).find((i) => String(i.label).startsWith('Settings'));
+    expect(settings?.accelerator).toBe('CmdOrCtrl+,');
+  });
+
+  it('runs the handler it was given when New Chat is clicked', () => {
+    // The menu is one object for the whole app while a chat belongs to a window, so the item
+    // must call out rather than capture anything at build time.
+    let started = 0;
+    const template = buildMenuTemplate({
+      isMac: false,
+      showDevTools: false,
+      appName: 'M.I.T.R.A.M',
+      onOpenReadme: () => {},
+      onOpenFolder: () => {},
+      recents: [],
+      onOpenRecent: () => {},
+      onNewChat: () => void started++,
+      onOpenSettings: () => {},
+      onSetVoiceKey: () => {},
+    });
+
+    const item = fileMenu(template).find((i) => i.label === 'New Chat') as { click: () => void };
+    item.click();
+    expect(started).toBe(1);
   });
 
   it('greys out Open Recent rather than hiding it when there is nothing yet', () => {
@@ -220,5 +262,51 @@ describe('where the list is kept', () => {
   it('is global rather than per-project', () => {
     // A recents list in project storage would only ever hold the project it is in.
     expect(RECENTS_KEY).toBe('recentProjects');
+  });
+});
+
+describe('a folder named on the command line', () => {
+  it('reads the last argument after the app, in a packaged build and in development', () => {
+    expect(folderFromArgv(['/opt/mitram/mitram', '/work/api'], '/home/me', true)).toBe('/work/api');
+    // Development: [electron, appPath, ...args]. The app path is not a project.
+    expect(folderFromArgv(['/x/electron', 'packages/desktop', '/work/api'], '/home/me', false)).toBe('/work/api');
+    expect(folderFromArgv(['/x/electron', 'packages/desktop'], '/home/me', false)).toBeUndefined();
+  });
+
+  it('ignores switches, which Chromium adds to a second instance\u2019s argv', () => {
+    expect(folderFromArgv(['/opt/mitram/mitram', '--allow-file-access-from-files', '--user-data-dir=/tmp/x'], '/home/me', true)).toBeUndefined();
+    expect(folderFromArgv(['/opt/mitram/mitram', '--no-sandbox', '/work/api', '--enable-logging'], '/home/me', true)).toBe('/work/api');
+  });
+
+  it('resolves a relative folder against where the command was run, so `mitram .` means that folder', () => {
+    expect(folderFromArgv(['/opt/mitram/mitram', '.'], '/home/me/side/api', true)).toBe('/home/me/side/api');
+    expect(folderFromArgv(['/opt/mitram/mitram', '../web'], '/home/me/side/api', true)).toBe('/home/me/side/web');
+  });
+
+  it('opens nothing when no folder is named', () => {
+    expect(folderFromArgv(['/opt/mitram/mitram'], '/home/me', true)).toBeUndefined();
+    expect(folderFromArgv([], '/home/me', true)).toBeUndefined();
+  });
+});
+
+describe('one copy of the app', () => {
+  const DESKTOP = join(__dirname, '..', 'packages', 'desktop');
+  const main = readFileSync(join(DESKTOP, 'src', 'main.ts'), 'utf8');
+
+  it('takes the single-instance lock, and hands a second launch\u2019s folder to the first', () => {
+    // Two copies would share one user-data directory and write over each other's chats.
+    expect(main).toContain('app.requestSingleInstanceLock()');
+    expect(main).toMatch(/'second-instance'[\s\S]{0,200}folderFromArgv\(argv, workingDirectory/);
+  });
+
+  it('opens a folder named on the first launch through openProject, so it is checked and remembered', () => {
+    expect(main).toMatch(/folderFromArgv\(process\.argv, process\.cwd\(\), app\.isPackaged\)[\s\S]{0,80}openProject\(named\)/);
+  });
+
+  it('packages without source maps, which would ship the source the package config keeps out', () => {
+    const esbuild = readFileSync(join(DESKTOP, 'esbuild.mjs'), 'utf8');
+    expect(esbuild).toContain('sourcemap: !production');
+    const pkg = JSON.parse(readFileSync(join(DESKTOP, 'package.json'), 'utf8'));
+    expect(pkg.scripts.package).toContain('--production');
   });
 });

@@ -4,7 +4,14 @@
   "productName": "M.I.T.R.A.M",
   "private": true,
   "version": "0.9.0",
-  "description": "Electron shell for M.I.T.R.A.M. Scaffolded, not yet installed or wired to an agent.",
+  "//author": "electron-builder warns without this, and the `deb` target fails outright: a Debian package must name a maintainer. Taken from the LICENSE rather than invented.",
+  "author": {
+    "name": "soumya-ranjan-000",
+    "email": "rakiraja7751841655@gmail.com"
+  },
+  "//homepage": "Also required by `deb`, which writes it into the package's control file. Same repository as the extension.",
+  "homepage": "https://github.com/soumya-ranjan-000/M.I.T.R.A.M",
+  "description": "M.I.T.R.A.M as a desktop app: the same agent as the VS Code extension, in a window of its own.",
   "license": "MIT",
   "type": "commonjs",
   "main": "dist/main.js",
@@ -14,7 +21,7 @@
     "stage": "node scripts/stage.mjs",
     "build": "npm run compile && npm run stage",
     "start": "npm run build && electron .",
-    "package": "npm run build && electron-builder"
+    "package": "npm run compile -- --production && npm run stage && electron-builder"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

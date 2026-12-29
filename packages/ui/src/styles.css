@@ -2413,3 +2413,467 @@ body.vscode-high-contrast-light .step-group-head {
     box-sizing: border-box;
   }
 }
+
+/* ===========================================================================================
+ * The window
+ *
+ * Everything below is gated on `.host-desktop`, a class the Electron window's own index.html
+ * puts on <body>. The extension builds its HTML in ChatViewProvider.getHtml() and cannot carry
+ * it, so none of this can reach the sidebar — which is what makes a window-only layout safe to
+ * keep in a stylesheet both hosts load.
+ *
+ * Not a container query: this is not "is there room for a rail", it is "is this a window". A
+ * sidebar dragged to 1200px still should not grow one.
+ * =========================================================================================== */
+
+/*
+ * Room for the rail is made with padding rather than a column, so the rail can be taken out of
+ * the flow and nothing else in the shell has to know it exists. The alternative — wrapping the
+ * header, body and status bar in a flex row — moves every one of them a level deeper for a
+ * layout that only one of the two hosts ever uses.
+ *
+ * Padding has a second effect worth having. `.app` is the query container, and a container
+ * measures its *content* box, so the 1000px question above is now asked of the space left for
+ * the conversation rather than of the whole window. The transcript cap and the right rail line
+ * up with the text column instead of with the frame.
+ */
+.host-desktop .app {
+  position: relative;
+  padding-left: 280px;
+}
+
+.host-desktop .session-rail {
+  position: absolute;
+  left: 0;
+  /* Follows the custom title bar when there is one; flush with the top until then. */
+  top: var(--titlebar-h, 0px);
+  bottom: 0;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--vscode-sideBar-background);
+  border-right: 1px solid var(--vscode-panel-border);
+}
+
+/*
+ * The title bar the window draws itself (TitleBar.tsx), replacing the OS frame.
+ *
+ * The whole bar is a drag region and its buttons opt out, which is how a frameless window is
+ * moved. The window controls are Electron's (`titleBarOverlay`), drawn over the right end of the
+ * bar; `titlebar-area-*` are the Window Controls Overlay variables that say where they are not, so
+ * nothing is laid out under them. The fallbacks are for a host that does not set them: 0 on the
+ * left, and on the right the width of three Linux/Windows controls. On macOS the traffic lights
+ * sit on the left instead, so `.mac` moves the start of the bar past them.
+ */
+.host-desktop {
+  --titlebar-h: 36px;
+}
+.host-desktop .app {
+  padding-top: var(--titlebar-h);
+  box-sizing: border-box;
+}
+.titlebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--titlebar-h);
+  /* The border inside the 36px, so the rail below starts exactly where the bar ends. */
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding-left: env(titlebar-area-x, 0px);
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
+  background: var(--vscode-sideBar-background);
+  border-bottom: 1px solid var(--vscode-panel-border);
+  -webkit-app-region: drag;
+  user-select: none;
+  z-index: 5;
+}
+.titlebar.mac {
+  padding-left: 78px;
+}
+.titlebar button {
+  -webkit-app-region: no-drag;
+}
+.titlebar-app {
+  /* Text in the bar, not the global button's filled box; it fills only on hover. */
+  color: var(--vscode-foreground);
+  background: transparent;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  border-radius: 5px;
+}
+.titlebar-app:hover,
+.titlebar-pill:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+/* Centred on the window, not on the space left beside the app name and the controls. */
+.titlebar-pill {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 40vw;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 13px;
+  font-size: 12px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-panel-border);
+}
+.titlebar-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.titlebar-sep {
+  color: var(--vscode-descriptionForeground);
+}
+.titlebar-branch {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+}
+/* The chevron icon points right; this one says "opens downward". */
+.titlebar-pill > svg:last-child {
+  transform: rotate(90deg);
+  opacity: 0.7;
+}
+
+/* A chat row and its delete button, which shows on hover or keyboard focus. */
+.session-row {
+  position: relative;
+}
+.session-delete {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  opacity: 0;
+}
+.session-row:hover .session-delete,
+.session-delete:focus-visible {
+  opacity: 1;
+}
+
+.session-rail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 8px;
+}
+
+.new-session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+.new-session:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+.new-session .kbd {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 400;
+  background: var(--vscode-keybindingLabel-background);
+  border: 1px solid var(--vscode-keybindingLabel-border);
+}
+
+.session-rail-heading {
+  padding: 14px 10px 6px;
+  font-size: 11px;
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.session-rail-empty {
+  padding: 2px 10px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.session {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-align: left;
+}
+.session:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.session.active {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.session-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+.session.active .session-meta {
+  color: var(--vscode-list-activeSelectionForeground);
+  opacity: 0.85;
+}
+
+.session-rail-footer {
+  border-top: 1px solid var(--vscode-panel-border);
+  padding: 8px;
+}
+.rail-item {
+  display: flex;
+  align-items: center;
+  /* A list row, as drawn in the design, not the global button: left-aligned and unfilled. */
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--vscode-foreground);
+  background: transparent;
+}
+.rail-item:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.rail-item .count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+/*
+ * The dock: what the agent left running, across the bottom.
+ *
+ * A sidebar keeps this in the right rail, where a column of terminal output is 360px wide and
+ * wraps every line. The window has room to give it the full width of the conversation instead.
+ *
+ * It sits after `.app-body` inside `.app`, so the left rail — positioned within `.app`'s padding
+ * — stays beside it rather than above it, and the status bar stays below. `:empty` keeps it out
+ * of the way entirely when no process is running, which is most of the time: `ProcessPanel`
+ * returns null then, and React leaves no node behind. Same reasoning as `.app-rail:empty`.
+ */
+.host-desktop .app-dock {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--vscode-panel-background);
+  border-top: 1px solid var(--vscode-panel-border);
+}
+.host-desktop .app-dock:empty {
+  display: none;
+}
+
+/* ---- The diff panel (desktop only: designs/desktop/proposed/diff.html) ----
+   A sheet from the right over the window. Row tints are mixed from the theme's own git colours
+   rather than fixed values, so light, dark and high contrast all follow without a rule each. */
+.diff-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.3);
+}
+.diff-panel {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  width: min(1130px, 92vw);
+  height: 100%;
+  background: var(--vscode-editor-background);
+  border-left: 1px solid var(--vscode-panel-border);
+  box-shadow: -10px 0 40px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.4));
+  outline: none;
+}
+.diff-head,
+.diff-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+}
+.diff-head {
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+.diff-foot {
+  border-top: 1px solid var(--vscode-panel-border);
+  font-size: 0.92em;
+  color: var(--vscode-descriptionForeground);
+}
+.diff-spacer {
+  flex: 1;
+}
+.diff-title {
+  min-width: 0;
+}
+.diff-path {
+  font-family: var(--vscode-editor-font-family);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-what {
+  font-size: 0.92em;
+  color: var(--vscode-descriptionForeground);
+}
+.diff-stat {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.92em;
+  white-space: nowrap;
+}
+.diff-add {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+.diff-del {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+.diff-seg {
+  display: inline-flex;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 5px;
+  overflow: hidden;
+}
+.diff-seg button {
+  padding: 3px 10px;
+  font-size: 0.92em;
+  background: none;
+  color: var(--vscode-foreground);
+  border: 0;
+}
+.diff-seg button.on {
+  background: var(--vscode-inputOption-activeBackground, var(--vscode-button-secondaryBackground));
+  color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground));
+}
+.diff-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: 4px;
+  border: 0;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+}
+.diff-btn.primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+.diff-body {
+  overflow: auto;
+  min-height: 0;
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size, 12.5px);
+  line-height: 20px;
+}
+.diff-table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+.diff-table td {
+  padding: 0;
+  vertical-align: top;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diff-col-no {
+  width: 50px;
+}
+.diff-col-sign {
+  width: 18px;
+}
+.diff-table .diff-no {
+  padding-right: 10px;
+  text-align: right;
+  color: var(--vscode-descriptionForeground);
+  user-select: none;
+}
+.diff-table .diff-sign {
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+  user-select: none;
+}
+.diff-table .diff-code {
+  padding-right: 12px;
+}
+/* The second half of a side-by-side row starts at its line number. */
+.diff-table.split td.diff-no:nth-child(4) {
+  border-left: 1px solid var(--vscode-panel-border);
+}
+.diff-hunk td {
+  padding: 3px 12px;
+  color: var(--vscode-descriptionForeground);
+  background: color-mix(in srgb, var(--vscode-focusBorder) 12%, transparent);
+}
+.diff-table tr.added td,
+.diff-table td.added {
+  background: color-mix(in srgb, var(--vscode-gitDecoration-addedResourceForeground) 15%, transparent);
+}
+.diff-table tr.removed td,
+.diff-table td.removed {
+  background: color-mix(in srgb, var(--vscode-gitDecoration-deletedResourceForeground) 15%, transparent);
+}
+.diff-table tr.added .diff-sign,
+.diff-table .diff-sign.added {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+.diff-table tr.removed .diff-sign,
+.diff-table .diff-sign.removed {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+.diff-table td.gap {
+  background: var(--vscode-sideBar-background, transparent);
+}
+.diff-empty {
+  display: grid;
+  place-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 30px;
+  text-align: center;
+  font-family: var(--vscode-font-family);
+  color: var(--vscode-descriptionForeground);
+}
+.diff-empty b {
+  font-size: 1.15em;
+  color: var(--vscode-foreground);
+}

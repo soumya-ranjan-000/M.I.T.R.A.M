@@ -2,9 +2,35 @@ appId: dev.mitram.desktop
 productName: M.I.T.R.A.M
 copyright: MIT
 
+# The binary users type and see in a process list. Without this it is derived from the package
+# name, `@mitram/desktop`, which arrives as `@mitramdesktop` — a leading `@` is awkward to type
+# and reads as a mistake. `productName` is not used for it either: the dots in M.I.T.R.A.M make
+# a poor command. Linux and Windows only; macOS names the binary after `productName`.
+executableName: mitram
+
+# Pinned because this is a workspace: npm hoists `electron` to the repository root, so it is not
+# under `packages/desktop/node_modules` where electron-builder looks for it, and the declared
+# `^34.0.0` is a range rather than a version it can use. Without this, packaging stops with
+# "Cannot compute electron version from installed node modules".
+#
+# Keep in step with the `electron` devDependency.
+electronVersion: 34.5.8
+
+# Nothing to rebuild: `dependencies` is empty. Everything the window runs is bundled into
+# `dist/` by esbuild, and there are no native modules. Left on, electron-builder runs an install
+# inside `packages/desktop`, which in a workspace has no lockfile of its own and fails.
+npmRebuild: false
+
 directories:
   output: release
   buildResources: build
+
+# Without this the file name is built from the package name, `@mitram/desktop` — and the slash in
+# it is read as a directory, so packaging stops with "Parent directory does not exist:
+# release/@mitram". `productName` is no good here either: `M.I.T.R.A.M-0.9.0.deb` is awkward to
+# type and Debian tooling downcases capitals anyway. The executable's name is the one plain word
+# that suits a file.
+artifactName: mitram-${version}-${arch}.${ext}
 
 # Only what the window loads. `dist/` holds the compiled main process, the preload and the staged
 # renderer (see scripts/stage.mjs); nothing else belongs inside an app whose CSP says
@@ -16,18 +42,43 @@ files:
 
 # Nothing is signed or notarised here. That needs certificates, which are a decision rather than
 # a default, and an unsigned build is the honest state of a scaffold.
+# The same artwork the extension uses (`icon` in the root package.json), referenced rather than
+# copied into `build/`: one 256px PNG that two packages share cannot drift out of step with
+# itself. Paths are relative to this file's directory.
+#
+# electron-builder derives the per-platform formats it needs — `.icns`, `.ico`, and the hicolor
+# sizes for Linux — from this one file.
 mac:
   category: public.app-category.developer-tools
+  icon: ../../media/icon.png
   target:
     - dmg
     - zip
 
 win:
+  icon: ../../media/icon.png
   target:
     - nsis
 
 linux:
   category: Development
+  icon: ../../media/icon.png
   target:
     - AppImage
     - deb
+
+# Ubuntu 23.10 and later stop an unconfined program from creating a user namespace, which
+# Chromium's sandbox needs. Without the profile below the app aborts before drawing a window —
+# exiting 0 with nothing on stderr, so it looks like clicking the icon did nothing at all.
+#
+# `fpm` takes `source=destination` pairs, the same mechanism electron-builder itself uses to place
+# the icon and the .desktop entry. There is no built-in option for AppArmor.
+#
+# The scripts replace electron-builder's postinst and postrm rather than adding to them — see the
+# comments in each — so they carry the symlink handling the defaults did, plus loading and
+# unloading the profile.
+deb:
+  afterInstall: build/after-install.sh
+  afterRemove: build/after-remove.sh
+  fpm:
+    - build/apparmor-profile=/etc/apparmor.d/mitram

@@ -1,6 +1,8 @@
 // Typed messages exchanged between the extension host and the webview.
 // This file is imported by both sides, so keep it free of vscode/node imports.
 
+import { MAX_VOICE_AUDIO_BYTES } from '../voice/wav';
+
 export type BoardStatus = 'pending' | 'in_progress' | 'done' | 'blocked';
 
 export interface BoardTask {
@@ -193,6 +195,23 @@ export interface Capabilities {
   showDiff?: boolean;
 }
 
+/** A diff with both sides already read, for the in-app diff panel. */
+export interface DiffPanelView {
+  /** Workspace-relative. */
+  path: string;
+  /** "proposed change", "new file", "changes in this chat". */
+  what: string;
+  before: string;
+  after: string;
+  /**
+   * Set when this previews a change still waiting for approval. The panel covers the card that
+   * asked, so it offers Allow and Reject itself, answering this id.
+   */
+  approvalId?: string;
+  /** Too large to send. Both sides are then empty, and this is the larger side's size in bytes. */
+  tooLarge?: number;
+}
+
 /** A background process, for the terminals panel. */
 export interface ProcessView {
   id: string;
@@ -243,6 +262,13 @@ export type WebviewToHost =
   | { type: 'stop' }
   | { type: 'openSettings' }
   | { type: 'setApiKey' }
+  /**
+   * A window of its own draws its title bar, so the menus a frame would hold open from there: the
+   * app's menu from its name, the folder menu from the folder pill. `x`/`y` are where to open it,
+   * in the window's own coordinates. Only the desktop host sends these.
+   */
+  | { type: 'showAppMenu'; x: number; y: number }
+  | { type: 'showWorkspaceMenu'; x: number; y: number }
   | { type: 'newChat' }
   | { type: 'switchSession'; id: string }
   | { type: 'deleteSession'; id: string }
@@ -275,6 +301,11 @@ export type WebviewToHost =
   /** Start a voice prompt: the host opens a page in the browser to listen. */
   | { type: 'voiceStart' }
   | { type: 'voiceCancel' }
+  /**
+   * A recording the window made itself, after the host asked for one with `voiceRecord`: a WAV
+   * file, base64. Only a host that can use the microphone directly asks, which today is desktop.
+   */
+  | { type: 'voiceAudio'; data: string }
   /** Open the MCP panel: the host replies with an `mcpStatus`. */
   | { type: 'mcpRefresh' }
   /** Start the "Add MCP server" wizard, which runs entirely in the host. */
@@ -316,6 +347,13 @@ export type HostToWebview =
   | { type: 'checkpoint'; files: string[] }
   /** Every file this chat changed, for the panel above the composer. */
   | { type: 'chatChanges'; files: ChangedFileView[] }
+  /**
+   * A diff for the UI to draw itself, from a host with no diff editor of its own.
+   *
+   * Only sent by a host that claims `showDiff` and answers it this way: the extension opens VS
+   * Code's diff editor instead and never sends this.
+   */
+  | { type: 'diff'; diff: DiffPanelView }
   | { type: 'modelInfo'; model: string }
   /** How the transcript is drawn, from the user's settings. */
   | { type: 'displaySettings'; collapseToolCalls: boolean; agenticMode: boolean; autoApproveAll: boolean }
@@ -344,6 +382,17 @@ export type HostToWebview =
     }
   | { type: 'error'; message: string; needsSetup?: boolean }
   | { type: 'contextInfo'; file: string | null; hasSelection: boolean; hasWorkspace: boolean }
+  /**
+   * The folder being worked in, and the branch it is on.
+   *
+   * Separate from `contextInfo`, which an editor sends whenever the cursor moves: finding the
+   * branch costs a `git` process, and spending one per keystroke to learn something that changes
+   * a few times a day would be absurd. This is sent when the folder changes and when a run ends,
+   * which is when a branch realistically moves.
+   *
+   * Both are null when there is no folder open, or when it is not a git repository.
+   */
+  | { type: 'workspace'; name: string | null; branch: string | null }
   | { type: 'fileResults'; query: string; files: string[] }
   /** Files the host read: images still to be resized by the webview, and files ready to attach. */
   | { type: 'attachmentsPicked'; images: RawImage[]; files: FileAttachment[] }
@@ -352,6 +401,12 @@ export type HostToWebview =
   | { type: 'mcpStatus'; servers: McpServerView[]; presets: McpPresetView[]; problems: string[] }
   /** Whether the host is waiting for speech. */
   | { type: 'voiceState'; state: 'listening' | 'idle' }
+  /**
+   * Record from the microphone in this window and send the audio back as `voiceAudio`. Sent
+   * instead of opening a browser page, by a host whose window can use the microphone. Recording
+   * stops by itself after a pause in speech, or after `maxSeconds`.
+   */
+  | { type: 'voiceRecord'; maxSeconds: number }
   /** What the user said, to add to the message box. */
   | { type: 'voiceResult'; text: string }
   | { type: 'voiceError'; message: string }
@@ -462,6 +517,9 @@ export function isWebviewToHost(value: unknown): value is WebviewToHost {
     );
   }
   if (v.type === 'setAgenticMode' || v.type === 'setAutoApproveAll') return typeof v.enabled === 'boolean';
+  if (v.type === 'showAppMenu' || v.type === 'showWorkspaceMenu') {
+    return Number.isFinite(v.x) && Number.isFinite(v.y) && (v.x as number) >= 0 && (v.y as number) >= 0 && (v.x as number) < 100_000 && (v.y as number) < 100_000;
+  }
   if (v.type === 'readFiles') {
     return Array.isArray(v.uris) && v.uris.length <= 50 && v.uris.every((u) => typeof u === 'string');
   }
@@ -471,6 +529,17 @@ export function isWebviewToHost(value: unknown): value is WebviewToHost {
       typeof v.data === 'string' &&
       v.data.length % 4 === 0 &&
       base64Bytes(v.data) <= MAX_UPLOAD_BYTES &&
+      BASE64.test(v.data)
+    );
+  }
+  if (v.type === 'voiceAudio') {
+    // "UklGR" is "RIFF" in base64: anything else is not a WAV file, and is not forwarded to an
+    // endpoint with the user's key attached.
+    return (
+      typeof v.data === 'string' &&
+      v.data.startsWith('UklGR') &&
+      v.data.length % 4 === 0 &&
+      base64Bytes(v.data) <= MAX_VOICE_AUDIO_BYTES &&
       BASE64.test(v.data)
     );
   }

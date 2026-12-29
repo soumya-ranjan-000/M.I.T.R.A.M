@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CodeIndex, forEachTerm, hashTerm, listWorkspaceFiles, stem, terms, walkWorkspaceFiles } from '@mitram/core/agent/codeIndex';
 import { Retriever, bestWindow, formatRetrieved, isConfident, retrieve } from '@mitram/core/agent/retrieve';
@@ -249,6 +250,29 @@ describe('retrieve', () => {
 });
 
 describe('Retriever', () => {
+  it('persists a source-free workspace index and restores it after restart', async () => {
+    const root = await workspace({ ...FILLER, 'src/runTracker.ts': TRACKER });
+    const cacheDir = path.join(base, 'knowledge-base');
+    const firstLog: string[] = [];
+    const first = new Retriever((message) => firstLog.push(message), undefined, cacheDir);
+    await first.warm(root);
+    first.dispose();
+
+    const cacheFiles = await fs.readdir(cacheDir);
+    expect(cacheFiles).toHaveLength(1);
+    const cachedData = gunzipSync(await fs.readFile(path.join(cacheDir, cacheFiles[0]))).toString('utf8');
+    expect(cachedData).toContain('src/runTracker.ts');
+    expect(cachedData).not.toContain('export class RunTracker');
+    expect(firstLog.some((message) => message.startsWith('code index cache: saved'))).toBe(true);
+
+    const secondLog: string[] = [];
+    const second = new Retriever((message) => secondLog.push(message), undefined, cacheDir);
+    const result = await second.retrieve(root, 'tool call stop');
+    expect(result.files.map((file) => file.path)).toContain('src/runTracker.ts');
+    expect(secondLog.some((message) => message.startsWith('code index cache: loaded'))).toBe(true);
+    second.dispose();
+  });
+
   it('skips a message while the first build is still running, then serves later ones', async () => {
     const root = await workspace({ ...FILLER, 'src/runTracker.ts': TRACKER });
     const log: string[] = [];

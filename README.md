@@ -4,6 +4,8 @@ An AI coding agent in your VS Code sidebar. It can read and search your project,
 
 It talks to **Claude on Azure AI Foundry**, and to GPT and other models on **Azure OpenAI** or any OpenAI-compatible endpoint, using your own endpoints and API keys. Nothing goes through any other service.
 
+The same agent also runs as a [desktop app](#desktop-app-preview), in a window of its own, for when you are not in VS Code.
+
 ## Getting started
 
 1. Install the extension and open a **folder** (the agent needs one to work on files).
@@ -98,7 +100,7 @@ A sub-agent either **explores** (read-only: reading, searching and diagnostics) 
 
 ### Tools from MCP servers
 
-[MCP](https://modelcontextprotocol.io) servers give the agent tools this extension does not have: a real browser, your issue tracker, a database. Open the **MCP servers** panel from the plug icon in the chat header or type `/mcp`, then **+** to add one. Ready-made entries cover **Playwright** (browse pages, click, type, screenshot), **GitHub**, **Filesystem**, **Atlassian** (Jira and Confluence), **Figma**, **PostgreSQL** and **Sentry**; **Custom…** takes any command or `https` URL.
+[MCP](https://modelcontextprotocol.io) servers give the agent tools this extension does not have: a real browser, your issue tracker, a database. Open the **MCP servers** panel from the plug icon in the chat header or type `/mcp`, then **+** to add one. Ready-made entries cover **Playwright** (browse pages, click, type, screenshot), **GitHub**, **Filesystem**, **Atlassian** (Jira and Confluence), **Figma**, **OpenPencil**, **PostgreSQL** and **Sentry**; **Custom…** takes any command or `https` URL.
 
 Servers are shared across your projects (user settings), so adding one once is enough. A server that needs an API key asks for it in a password box, and the key goes into VS Code's secret storage, never into `settings.json`. The panel shows each server's state, how many tools it offers, and buttons to set its key, disable, reconnect or remove it.
 
@@ -153,11 +155,11 @@ Things that keep a long run on track:
 
 An [MCP](https://modelcontextprotocol.io) server is a small program that offers tools. Connect one and the agent can do things this extension cannot: drive a browser, read your Jira issues, query a database.
 
-**Adding one.** Click the plug icon in the chat header (or type `/mcp`) and press **+**. Pick a ready-made entry — Playwright, GitHub, Filesystem, Atlassian, Figma, PostgreSQL, Sentry — or **Custom…** for any command or `https` URL. You are asked for anything it needs, such as a directory or an API key. The panel then shows whether it connected and how many tools it offers.
+**Adding one.** Click the plug icon in the chat header (or type `/mcp`) and press **+**. Pick a ready-made entry — Playwright, GitHub, Filesystem, Atlassian, Figma, OpenPencil, PostgreSQL, Sentry — or **Custom…** for any command or `https` URL. You are asked for anything it needs, such as a directory or an API key. The panel then shows whether it connected and how many tools it offers.
 
-**Signing in with OAuth.** Some hosted servers, Atlassian's among them, sign you in through your browser instead of taking a key. Choose **Atlassian** in the picker and approve access when the page opens; there is nothing to paste. M.I.T.R.A.M registers itself with the server automatically and renews access in the background. If a server shows **Sign in** in the panel, press it; **Sign out** forgets the saved sign-in. For another server that supports it, use **Custom…** → **Sign in with your browser (OAuth)**, or `"auth": { "kind": "oauth" }` by hand. The sign-in is kept in VS Code's secret storage, and a browser only opens when you press **Sign in**. Over Remote SSH or WSL, VS Code forwards the return address for you.
+**Signing in with OAuth.** Some hosted servers, Atlassian's among them, sign you in through your browser instead of taking a key. Choose **Atlassian**, **Figma** or **OpenPencil** in the picker and approve access when the page opens; there is nothing to paste. M.I.T.R.A.M registers itself with the server automatically and renews access in the background. If a server shows **Sign in** in the panel, press it; **Sign out** forgets the saved sign-in. For another server that supports it, use **Custom…** → **Sign in with your browser (OAuth)**, or `"auth": { "kind": "oauth" }` by hand. The sign-in is kept in VS Code's secret storage, and a browser only opens when you press **Sign in**. Over Remote SSH or WSL, VS Code forwards the return address for you.
 
-**API keys** are typed into a password box and stored in VS Code's secret storage. They are never written to `settings.json` and never reach the chat view. Removing a server deletes its key too. A server can take its key as an HTTP header (`Authorization: Bearer …`, for hosted services that issue API keys) or as an environment variable (`GITHUB_PERSONAL_ACCESS_TOKEN`, the usual choice for a local one).
+**API keys** are typed into a password box and stored in VS Code's secret storage. They are never written to `settings.json` and never reach the chat view. Removing a server deletes its key too. A server can take its key as an HTTP header (`Authorization: Bearer …` by default, or a header the server names, such as `X-API-Key`, which gets the key on its own) or as an environment variable (`GITHUB_PERSONAL_ACCESS_TOKEN`, the usual choice for a local one).
 
 **By hand.** The panel writes to `mitram.mcpServers` in your user settings, which you can also edit directly:
 
@@ -197,7 +199,7 @@ A `command` starts a local server; a `url` connects to a remote one, which must 
 | `mitram.contextWindow`                                                               | Your deployment's context size. Older context is trimmed above about 70% of it                                                                          |
 | `mitram.promptCaching`                                                               | Cache the prompt prefix to cut cost and latency. Turn off if your deployment rejects it                                                                 |
 | `mitram.includeEnvironment`                                                          | Send open tabs, git branch and diff summary, and current errors with each message                                                                       |
-| `mitram.retrieveContext`                                                             | Before each message, search the workspace locally and attach the best-matching files and short excerpts, only when the match is confident (default on)  |
+| `mitram.retrieveContext`                                                             | Search a cached local workspace index before each message and attach the best-matching files and short excerpts when confident (default on)             |
 | `mitram.subagents` / `mitram.maxParallelSubagents`                                   | Let the agent hand pieces of work to sub-agents (default on), and how many may run at once (default 3)                                                  |
 | `mitram.mcpServers`                                                                  | The MCP servers to connect to (user settings only). Easiest edited from the MCP panel                                                                   |
 | `mitram.mcpToolLimit`                                                                | Most MCP tools offered to the model at once (default 60). Tool definitions cost tokens on every request                                                 |
@@ -214,12 +216,32 @@ Run **M.I.T.R.A.M: Create Project Instructions (MITRAM.md)** to create a `MITRAM
 ## Privacy
 
 - **No telemetry.** This extension does not collect or send usage data.
-- **Where your data goes.** The only network traffic is to the endpoint you configure. It is read from your user settings only, so a repository's `.vscode/settings.json` cannot redirect your requests or API key. Each request contains your message, files, selections and images you attach, the results of tools the agent ran (file contents, command output), the agent's plan board, and, unless you turn them off, the environment summary described above and the files and excerpts a local search matched to your message. The search index is built on your machine and kept in memory only. When a long conversation is summarised, the earlier part of it is sent to the same endpoint to be summarised.
+- **Where your data goes.** The only network traffic is to the endpoint you configure. It is read from your user settings only, so a repository's `.vscode/settings.json` cannot redirect your requests or API key. Each request contains your message, files, selections and images you attach, the results of tools the agent ran (file contents, command output), the agent's plan board, and, unless you turn them off, the environment summary described above and the files and excerpts a local search matched to your message. The search index is built on your machine and cached, compressed, in VS Code's storage for this extension, so a restart does not rebuild it from scratch; it is never sent anywhere. When a long conversation is summarised, the earlier part of it is sent to the same endpoint to be summarised.
 - **Voice prompts** record in your browser, not in VS Code. With the default `browser` provider the browser's speech service (Google for Chrome, Microsoft for Edge, Apple for Safari) receives the audio. With `endpoint`, the audio goes only to the URL you set in your user settings. Nothing is recorded unless you press the microphone, and the page and its local server close when you are done.
 - **Notifications** show the one-line summary of what the agent wants to do, for example `Run npm test`, through your operating system's notification service.
 - **Your API key** is kept in VS Code's secret storage and is never written to settings, logs or chat history.
 - **Chats** are stored locally in VS Code's extension storage on your machine. To keep that small, saved chats keep the images and PDFs of only their last two messages with them, in your three most recent chats; older images show as "image (not kept)". Text read from attached files is kept like any other attached context.
 - **Logs** (`M.I.T.R.A.M: Show Logs`) are local, contain no prompts, file contents or command output, and have anything resembling a credential redacted. **Copy Diagnostics for Bug Report** includes only versions, settings and the endpoint's host name.
+
+## Desktop app (preview)
+
+The desktop app is the same agent as the extension, in a window of its own. It shares the extension's code for everything that matters: the model call, the tools, approvals, the safety rules for commands and paths, MCP servers, chat history and voice. Each window holds one project folder, named in the pill at the top of the window. Click the pill for the folders open in other windows, the ones you used recently, and **Open Folder…**; each opens in a window of its own. The app's menu (File, Edit, View…) opens from **M.I.T.R.A.M** at the top left.
+
+There are no published builds yet. Build it from this repository (see [Development](#development)): `npm run dev:desktop` runs it, `npm run package:desktop` makes an installer for the platform you run it on (an AppImage and a `.deb` on Linux). The builds are not signed, so macOS and Windows warn before the first launch.
+
+**Setting it up.** On the first launch a **Settings** window opens by itself. Enter your Foundry endpoint, the model (your deployment name) and the API key, then press **Save**. The connection is tested straight away with one tiny request, and the window says whether it worked, or why not: a rejected key, an endpoint or deployment that was not found, a host that cannot be reached. A GPT model on Azure OpenAI or another OpenAI-compatible endpoint goes under **OpenAI-compatible → Add…**. You can reopen the window any time from **Settings** at the bottom of the chat list, or **File → Settings…** in the app's menu.
+
+Keys are encrypted with the operating system's keychain; if the keychain is not available the app refuses to store them rather than saving them in plain text. The window shows whether a key is saved and can replace or clear it, but never shows the key itself. An endpoint must use `https`, unless it is on your own machine. Every other setting is in a JSON file under the app's data folder (`~/.config/M.I.T.R.A.M/global/settings.json` on Linux), reached through **Open settings file…** in the window. It takes the extension's settings without the `mitram.` prefix. **Set Voice API Key…** is under File in the app's menu. A project can carry its own `.mitram/settings.json`, but the settings that decide where your key is sent and what may run without asking are read from your own settings only, exactly as in VS Code.
+
+**Opening a folder from a terminal.** Pass the folder to the app: with the `.deb` installed that is `mitram ~/work/api` (or `mitram .`), and for an AppImage, the AppImage's path followed by the folder. If the app is already running, it opens a window in the running copy, or brings forward the window already showing that folder.
+
+**How it differs from the extension:**
+
+- Proposed edits and changed files open in a diff panel inside the window, with **Allow** and **Reject** for a pending change. A file name on a card opens in your system's default app, or in your editor at the right line if you set an **editor command** under **Settings → Editor**, such as `code -g {path}:{line}`. It is read from your own settings only and started without a shell. On Windows, give the full path to the editor's `.exe`.
+- **Settings → Approvals** has the Agentic mode and Approve everything switches (the same as the buttons next to **Plan**) and the commands this project always allows, each with **Remove**. `/permissions` opens it.
+- System notifications for an approval, a finished run, a pause or an error while the window is not in front. Turn them off under **Settings → Notifications**.
+- Voice in `endpoint` mode records in the window itself, and the microphone is allowed only while a recording is under way. Voice in `browser` mode still opens a page in your browser, because Electron has no working speech recognition of its own.
+- Not there yet: sub-agents, the local search that attaches matching files to each message, **Open in terminal** for background processes, and **Insert at cursor**. There is no automatic update either.
 
 ## Troubleshooting
 
@@ -239,7 +261,12 @@ npm run build         # extension + webview
 npm test              # unit tests (no network)
 npm run test:coverage
 npm run package       # build a .vsix
+
+npm run dev:desktop      # build the UI and start the desktop app
+npm run package:desktop  # build and package it for this platform, into packages/desktop/release/
 ```
+
+The desktop app's own notes, including its security boundary and how to inspect a running window, are in [`packages/desktop/README.md`](packages/desktop/README.md).
 
 `npm run smoke:mcp` starts a small MCP server as a real child process and checks the whole path: connecting, listing tools, calling one, that the API key reaches the server but never the log, and that nothing is left running afterwards. `npm run smoke:mcp:playwright` does the same against the real `@playwright/mcp`, so it downloads that package the first time.
 

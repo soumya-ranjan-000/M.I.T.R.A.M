@@ -20,6 +20,7 @@ const file = (abs: string): DiffSide => ({ kind: 'file', abs });
 export function proposedChangeView(change: ProposedChange, approvalId: string): DiffView {
   return {
     title: `${change.path} (proposed change)`,
+    what: 'proposed change',
     path: change.path,
     // The approval owns this preview: once the call is approved or rejected it is over, and
     // whatever the host kept for it can go.
@@ -36,8 +37,10 @@ export function proposedChangeView(change: ProposedChange, approvalId: string): 
  * even if the file has been edited since.
  */
 export function loggedChangeView(change: LoggedChange, callId: string): DiffView {
+  const what = change.before === null ? 'new file' : 'changed by M.I.T.R.A.M';
   return {
-    title: `${change.path} (${change.before === null ? 'new file' : 'changed by M.I.T.R.A.M'})`,
+    title: `${change.path} (${what})`,
+    what,
     path: change.path,
     key: callId,
     left: text(change.before ?? ''),
@@ -59,6 +62,7 @@ export function chatChangeView(options: { path: string; abs: string; original: s
   const what = original === null ? 'created in this chat' : exists ? 'changes in this chat' : 'deleted in this chat';
   return {
     title: `${path} (${what})`,
+    what,
     path,
     // Owned by the chat: these snapshots stay useful for as long as the chat does.
     key: `chat-${chatId}`,

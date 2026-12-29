@@ -1,4 +1,7 @@
 import * as fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import * as path from 'node:path';
+import { gzip, gunzip } from 'node:zlib';
 import { resolveInWorkspace } from '../safety/workspaceGuard';
 import { CodeIndex, QueryTerm, RefreshStats, SearchHit, forEachTerm, hashTerm } from './codeIndex';
 
@@ -131,6 +134,19 @@ export interface RetrieverTimeouts {
 }
 
 const DEFAULT_TIMEOUTS: RetrieverTimeouts = { firstBuildMs: 1500, refreshMs: 150 };
+const REFRESH_INTERVAL_MS = 5_000;
+const MAX_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_CACHE_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
+
+function compress(data: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => gzip(data, (error, result) => (error ? reject(error) : resolve(result))));
+}
+
+function decompress(data: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) =>
+    gunzip(data, { maxOutputLength: MAX_CACHE_UNCOMPRESSED_BYTES }, (error, result) => (error ? reject(error) : resolve(result))),
+  );
+}
 
 /**
  * Keeps an index of the open workspace current and answers within a time budget. Each message waits
@@ -142,10 +158,14 @@ export class Retriever {
   private ready = false;
   private refreshing?: Promise<RefreshStats | undefined>;
   private abort?: AbortController;
+  private indexReady?: Promise<void>;
+  private resolveIndexReady?: () => void;
+  private lastRefreshAt = 0;
 
   constructor(
     private readonly log: (message: string) => void,
     private readonly timeouts: RetrieverTimeouts = DEFAULT_TIMEOUTS,
+    private readonly cacheDir?: string,
   ) {}
 
   /** Starts building or refreshing the index for `root`, if that isn't already under way. */
@@ -156,24 +176,35 @@ export class Retriever {
       this.index = new CodeIndex(root);
       this.ready = false;
       this.refreshing = undefined;
+      this.lastRefreshAt = 0;
+      this.indexReady = new Promise((resolve) => (this.resolveIndexReady = resolve));
     }
+    if (this.refreshing) return this.refreshing;
+    if (this.ready && Date.now() - this.lastRefreshAt < REFRESH_INTERVAL_MS) return Promise.resolve(undefined);
+
     const index = this.index;
     const signal = this.abort!.signal;
-    this.refreshing ??= index
-      .refresh(signal)
-      .then((stats) => {
+    this.refreshing = this.loadCache(index)
+      .then(async (cacheLoaded) => {
+        if (this.index !== index) return undefined;
+        if (cacheLoaded) this.markReady(index);
+        const stats = await index.refresh(signal);
+        if (this.index !== index) return stats;
         if (stats.added || stats.updated || stats.removed) {
           this.log(`code index: ${stats.files} files (+${stats.added} ~${stats.updated} -${stats.removed}) in ${stats.ms} ms`);
+          await this.saveCache(index);
         }
         return stats;
       })
-      .catch((e: Error) => {
-        this.log(`code index refresh failed: ${e.message}`);
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log(`code index refresh failed: ${message}`);
         return undefined;
       })
       .finally(() => {
         if (this.index !== index) return;
-        this.ready = true; // even after a failure, so later messages don't each wait for a first build
+        this.lastRefreshAt = Date.now();
+        this.markReady(index); // even after a failure, so later messages don't each wait for a first build
         this.refreshing = undefined;
       });
     return this.refreshing;
@@ -183,17 +214,75 @@ export class Retriever {
     const started = Date.now();
     const refresh = this.warm(root);
     const index = this.index!;
-    const wait = this.ready ? this.timeouts.refreshMs : this.timeouts.firstBuildMs;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([refresh, new Promise((resolve) => (timer = setTimeout(resolve, wait)))]);
-    clearTimeout(timer);
-    if (!this.ready) {
-      this.log(`retrieval skipped: code index not ready after ${wait} ms`);
+    const available = this.indexReady;
+    if (!this.ready && available) await this.waitFor(available, this.timeouts.firstBuildMs);
+    if (!this.ready || this.index !== index) {
+      this.log(`retrieval skipped: code index not ready after ${this.timeouts.firstBuildMs} ms`);
       return { files: [], block: '' };
     }
+    await this.waitFor(refresh, this.timeouts.refreshMs);
     const result = await retrieve(index, message, options);
     this.log(`retrieval: ${result.files.length} files, ${result.block.length} chars in ${Date.now() - started} ms`);
     return result;
+  }
+
+  private markReady(index: CodeIndex): void {
+    if (this.index !== index) return;
+    this.ready = true;
+    this.resolveIndexReady?.();
+    this.resolveIndexReady = undefined;
+  }
+
+  private async waitFor(work: Promise<unknown>, ms: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([work, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]);
+    if (timer) clearTimeout(timer);
+  }
+
+  private cachePath(root: string): string | undefined {
+    if (!this.cacheDir) return undefined;
+    const key = createHash('sha256').update(root).digest('hex');
+    return path.join(this.cacheDir, `${key}.json.gz`);
+  }
+
+  private async loadCache(index: CodeIndex): Promise<boolean> {
+    const file = this.cachePath(index.root);
+    if (!file) return false;
+    try {
+      const stat = await fs.stat(file);
+      if (stat.size > MAX_CACHE_BYTES) throw new Error(`cache exceeds ${MAX_CACHE_BYTES} bytes`);
+      const packed = await fs.readFile(file);
+      const text = await decompress(packed);
+      const snapshot: unknown = JSON.parse(text.toString('utf8'));
+      if (!index.restore(snapshot)) throw new Error('cache format or workspace does not match');
+      this.log(`code index cache: loaded ${index.size} files`);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT') {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log(`code index cache ignored: ${message}`);
+      }
+      return false;
+    }
+  }
+
+  private async saveCache(index: CodeIndex): Promise<void> {
+    const file = this.cachePath(index.root);
+    if (!file || this.index !== index) return;
+    const temp = `${file}.${process.pid}.tmp`;
+    try {
+      const packed = await compress(Buffer.from(JSON.stringify(index.snapshot()), 'utf8'));
+      if (packed.length > MAX_CACHE_BYTES) throw new Error(`cache exceeds ${MAX_CACHE_BYTES} bytes`);
+      await fs.mkdir(this.cacheDir!, { recursive: true });
+      await fs.writeFile(temp, packed, { mode: 0o600 });
+      await fs.rename(temp, file);
+      this.log(`code index cache: saved ${index.size} files`);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => undefined);
+      const message = error instanceof Error ? error.message : String(error);
+      this.log(`code index cache save failed: ${message}`);
+    }
   }
 
   dispose(): void {

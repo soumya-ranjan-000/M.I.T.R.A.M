@@ -15,6 +15,17 @@ async function git(root: string, args: string[]): Promise<string | undefined> {
 }
 
 /**
+ * The branch a folder is on, or undefined when it is not a repository.
+ *
+ * Shared with `gatherEnvironment` so there is one place that knows how to ask git and one set of
+ * rules for giving up — the timeout and the "not a repo is not an error" behaviour above are
+ * easy to get subtly different in a second caller.
+ */
+export async function gitBranch(root: string): Promise<string | undefined> {
+  return git(root, ['branch', '--show-current']);
+}
+
+/**
  * What is going on around the agent: the files the user has open, the git state, current problems.
  *
  * Both host-supplied parts are optional. A host with no editor has no open tabs, and only an

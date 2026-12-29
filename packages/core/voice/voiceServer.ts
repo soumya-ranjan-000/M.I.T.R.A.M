@@ -2,9 +2,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { VoiceMode, renderVoicePage } from './voicePage';
+import { MAX_VOICE_AUDIO_BYTES } from './wav';
 
-/** Largest recording accepted: about 8 minutes of 16 kHz mono 16-bit audio. */
-export const MAX_AUDIO_BYTES = 16_000_000;
+/** Largest recording accepted. Shared with the desktop window's own recordings, so the two agree. */
+export const MAX_AUDIO_BYTES = MAX_VOICE_AUDIO_BYTES;
 /** The page stops listening by itself after this long; the server waits a little longer than that. */
 export const MAX_LISTEN_SECONDS = 120;
 const GRACE_MS = 30_000;

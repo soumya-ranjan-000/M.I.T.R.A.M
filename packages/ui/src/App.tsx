@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { describeActivity } from '@mitram/core/protocol/activity';
+import { isPendingApproval } from '@mitram/core/protocol/chatState';
 import { SUBAGENT_TOOL, type DisplayMessage, type FileAttachment, type ImageAttachment } from '@mitram/core/protocol';
 import { firstOf, foldTurns, groupSteps, type Indexed, type TranscriptItem } from '@mitram/core/protocol/steps';
 import type { SlashCommand } from '@mitram/core/protocol/slashCommands';
@@ -11,11 +12,15 @@ import { AgentState, Composer } from './components/Composer';
 import { Header } from './components/Header';
 import { Icon } from './components/Icon';
 import { Markdown } from './components/Markdown';
+import { DiffPanel } from './components/DiffPanel';
 import { McpPanel } from './components/McpPanel';
 import { PinnedRequest } from './components/PinnedRequest';
 import { ProcessPanel } from './components/ProcessPanel';
 import { RetrievedCard } from './components/RetrievedCard';
+import { SessionRail } from './components/SessionRail';
+import { TitleBar } from './components/TitleBar';
 import { StatusBar } from './components/StatusBar';
+import { isDesktopHost } from './host';
 import { StepGroup } from './components/StepGroup';
 import { WorkGroup } from './components/WorkGroup';
 import { TaskList } from './components/TaskList';
@@ -50,6 +55,7 @@ export function App() {
     activeFile,
     hasSelection,
     hasWorkspace,
+    workspace,
     changedFiles,
     chatChanges,
     usage,
@@ -67,6 +73,7 @@ export function App() {
     processLog,
     steering,
     capabilities,
+    diff,
   } = chat.state;
 
   // View state, which the host never sends and a reducer has no business holding: what this
@@ -271,9 +278,43 @@ export function App() {
     return <StepGroup key={`steps-${item.steps[0].index}`} steps={item.steps} active={false} renderStep={renderMessage} />;
   }
 
+  /*
+   * Built once, placed in one of two spots.
+   *
+   * In a sidebar it belongs in the right rail with the board and the changed files. A window has
+   * somewhere better: a dock across the bottom, where output can be read at the width it was
+   * written for. The panel itself is identical either way — only where it hangs changes.
+   */
+  const processPanel = (
+    <ProcessPanel
+      processes={processes}
+      selected={shownProcess}
+      onSelect={setShownProcess}
+      log={processLog.id === shownProcess ? processLog.text : ''}
+      onAsk={(p) =>
+        send(
+          `Read the output of background process ${p.id} (\`${p.command}\`) with read_process_output and tell me whether anything is wrong.`,
+          false,
+          [],
+          planMode,
+        )
+      }
+    />
+  );
+  const desktop = isDesktopHost();
+
   return (
     <CapabilitiesProvider value={capabilities}>
       <div className="app">
+        {/* Both render nothing in a sidebar, which has an editor around it. See SessionRail. */}
+        <TitleBar workspace={workspace} />
+        <SessionRail
+          sessions={sessions}
+          activeId={activeId}
+          tasks={tasks}
+          onOpenMcp={openMcp}
+          mcpConnected={mcp?.servers.filter((s) => s.status === 'ready').length ?? 0}
+        />
         <Header
           sessions={sessions}
           activeId={activeId}
@@ -283,8 +324,9 @@ export function App() {
         />
         {!hasWorkspace && (
           <div className="banner">
-            No folder is open, so file and command tools are off. Open a folder (File → Open Folder) to let M.I.T.R.A.M edit
-            files and run commands.
+            No folder is open, so file and command tools are off.{' '}
+            {desktop ? 'Open one from the folder menu at the top of the window' : 'Open a folder (File → Open Folder)'} to let
+            M.I.T.R.A.M edit files and run commands.
           </div>
         )}
 
@@ -387,6 +429,13 @@ export function App() {
               </button>
             </div>
           )}
+          {diff && (
+            <DiffPanel
+              diff={diff}
+              pending={!!diff.approvalId && isPendingApproval(messages, diff.approvalId)}
+              onClose={chat.closeDiff}
+            />
+          )}
           {mcpOpen && (
             <McpPanel
               servers={mcp?.servers ?? []}
@@ -397,20 +446,8 @@ export function App() {
           )}
           <div className="app-rail">
             <BoardPanel board={board} busy={busy} />
-            <ProcessPanel
-              processes={processes}
-              selected={shownProcess}
-              onSelect={setShownProcess}
-              log={processLog.id === shownProcess ? processLog.text : ''}
-              onAsk={(p) =>
-                send(
-                  `Read the output of background process ${p.id} (\`${p.command}\`) with read_process_output and tell me whether anything is wrong.`,
-                  false,
-                  [],
-                  planMode,
-                )
-              }
-            />
+            {/* In a window this moves to the dock below, so the rail must not hold it as well. */}
+            {!desktop && processPanel}
             <ChangedFilesPanel files={chatChanges} turnFiles={changedFiles} busy={busy} />
           </div>
           {planReady && !busy && (
@@ -439,6 +476,14 @@ export function App() {
             onSend={(text, includeActive, mentions, images, files) => send(text, includeActive, mentions, planMode, images, files)}
           />
         </div>
+
+        {/*
+          The dock: a sibling of the body, so it spans the conversation and the right rail but
+          never the left one — the rail is positioned inside `.app`'s padding, which this sits
+          after. It renders nothing when no process is running, exactly as the panel does in the
+          sidebar, so a fresh window shows no empty strip.
+        */}
+        {desktop && <div className="app-dock">{processPanel}</div>}
 
         <StatusBar usage={usage} running={processes.filter((p) => p.status === 'running').length} />
       </div>

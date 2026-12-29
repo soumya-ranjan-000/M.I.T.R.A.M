@@ -168,23 +168,13 @@ describe('addMcpServer: presets', () => {
     expect(added()[0].entry.env).toEqual({ PLAYWRIGHT_MCP_HEADLESS: 'true' });
   });
 
-  it('sends a Figma token the way Figma demands', async () => {
-    /*
-     * Figma rejects a personal access token sent the ordinary way, answering
-     * "figd_ tokens must be passed via X-Figma-Token header, not Authorization" — verified
-     * against the live server. With `Authorization: Bearer` the connection fails however correct
-     * the token is, so the header name and the bare `{key}` format are the whole preset.
-     */
-    const { run, added, keys } = harness({ picks: ['preset:figma'], inputs: [KEY] });
+  it('uses browser sign-in for Figma without asking for an API key', async () => {
+    const { run, added, keys } = harness({ picks: ['preset:figma'] });
     const id = await run();
 
     expect(id).toBe('figma');
-    expect(added()[0].entry.auth).toEqual({ kind: 'header', name: 'X-Figma-Token', format: '{key}' });
-    // No `Bearer ` prefix: that header carries the token by itself, and a prefix would be sent
-    // to Figma as part of the credential.
-    expect(added()[0].entry.auth?.format).not.toContain('Bearer');
-    expect(keys()[0].key).toBe(KEY);
-    expect(JSON.stringify(added()[0].entry)).not.toContain(KEY);
+    expect(added()[0].entry.auth).toEqual({ kind: 'oauth' });
+    expect(keys()).toEqual([]);
   });
 
   it('warns before writing an option this machine cannot run', async () => {
@@ -242,12 +232,7 @@ describe('addMcpServer: custom servers', () => {
   });
 
   it('lets a server name the header its key goes in', async () => {
-    /*
-     * Until this existed, every custom remote server was written with
-     * `Authorization: Bearer {key}` and there was no way to say otherwise short of hand-editing
-     * settings.json. Figma is the case that proved it matters: it answers a token sent that way
-     * with "figd_ tokens must be passed via X-Figma-Token header, not Authorization".
-     */
+    // Some custom remote servers use a non-standard header instead of Authorization: Bearer.
     const { run, added } = harness({
       picks: ['custom', 'remote', 'key', 'custom'],
       inputs: ['my server', 'https://mcp.example.com/mcp', 'X-Figma-Token', KEY],
@@ -286,7 +271,7 @@ describe('addMcpServer: custom servers', () => {
     for (const bad of ['X-Api Key', 'Authorization:', 'a b', '']) {
       expect(asked.validate?.(bad), bad).toBeTruthy();
     }
-    for (const good of ['X-Figma-Token', 'X-API-Key', 'Authorization']) {
+    for (const good of ['X-API-Key', 'Authorization']) {
       expect(asked.validate?.(good), good).toBeUndefined();
     }
   });

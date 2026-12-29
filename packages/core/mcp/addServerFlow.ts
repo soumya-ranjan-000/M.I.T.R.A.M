@@ -246,9 +246,7 @@ async function addCustomServer(deps: AddServerDeps): Promise<string | undefined>
  * wanting any other header could not be added through the UI at all — the user had to find
  * `settings.json` and know that `auth.name` and `auth.format` existed.
  *
- * Figma is a real example: it refuses a token sent the usual way, answering
- * "figd_ tokens must be passed via X-Figma-Token header, not Authorization", so a server added
- * here could never connect however correct the key was.
+ * Some servers require a custom header, so the wizard supports entering one.
  *
  * The default is still Bearer and is one keypress away, so the common path is unchanged.
  */
@@ -256,7 +254,7 @@ async function askHeader(deps: AddServerDeps, id: string): Promise<McpAuth | und
   const style = await deps.prompts.pick(
     [
       { id: 'bearer', label: 'Authorization: Bearer <key>', detail: 'What most servers expect' },
-      { id: 'custom', label: 'A different header…', detail: 'For example X-Figma-Token or X-API-Key' },
+      { id: 'custom', label: 'A different header…', detail: 'For example X-API-Key' },
     ],
     { title: `Add ${id}`, placeholder: 'How should the key be sent?' },
   );
@@ -276,8 +274,7 @@ async function askHeader(deps: AddServerDeps, id: string): Promise<McpAuth | und
     },
   });
   if (name === undefined) return CANCELLED;
-  // The key goes through whole: a header like `X-Figma-Token` carries the token by itself, and a
-  // prefix would be sent to the server as part of the credential.
+  // The key goes through whole; a prefix would be sent to the server as part of the credential.
   return { kind: 'header', name: name.trim(), format: '{key}' };
 }
 

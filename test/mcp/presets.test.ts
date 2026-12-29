@@ -5,7 +5,7 @@ import { MCP_PRESETS, buildEntry, findPreset, hasDesktopDisplay } from '@mitram/
 describe('the preset catalogue', () => {
   it('offers the servers the user asked for', () => {
     const ids = MCP_PRESETS.map((p) => p.id);
-    expect(ids).toEqual(expect.arrayContaining(['playwright', 'github', 'filesystem', 'atlassian', 'postgres']));
+    expect(ids).toEqual(expect.arrayContaining(['playwright', 'github', 'filesystem', 'atlassian', 'postgres', 'figma', 'openpencil']));
   });
 
   it('has unique ids and a label and description each', () => {
@@ -96,6 +96,27 @@ describe('every preset produces a valid server', () => {
     const { servers, problems } = parseServers({ atlassian: buildEntry(preset, answers) }, {});
     expect(problems).toEqual([]);
     expect(servers[0].url).toBe('https://mcp.atlassian.com/v1/mcp');
+    expect(servers[0].transport).toBe('http');
+    expect(servers[0].auth?.kind).toBe('oauth');
+  });
+
+  it('signs Figma in through the browser: streamable HTTP, OAuth, nothing to paste', () => {
+    const preset = findPreset('figma')!;
+    expect(preset.secret).toBeUndefined();
+    expect(preset.fields).toBeUndefined();
+    const { servers, problems } = parseServers({ figma: buildEntry(preset, answers) }, {});
+    expect(problems).toEqual([]);
+    expect(servers[0].url).toBe('https://mcp.figma.com/mcp');
+    expect(servers[0].transport).toBe('http');
+    expect(servers[0].auth?.kind).toBe('oauth');
+  });
+
+  it('pairs with OpenPencil in the browser without an API key', () => {
+    const preset = findPreset('openpencil')!;
+    expect(preset.secret).toBeUndefined();
+    const { servers, problems } = parseServers({ openpencil: buildEntry(preset, answers) }, {});
+    expect(problems).toEqual([]);
+    expect(servers[0].url).toBe('https://cloud.openpencil.dev/mcp');
     expect(servers[0].transport).toBe('http');
     expect(servers[0].auth?.kind).toBe('oauth');
   });

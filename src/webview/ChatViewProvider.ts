@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import { AgentEvent, ApprovalRequest, FileChange, runAgent } from '@mitram/core/agent/AgentLoop';
 import { emptyBoard } from '@mitram/core/agent/board';
 import { formatEnvironment } from '@mitram/core/agent/environment';
-import { gatherEnvironment } from '@mitram/core/agent/gatherEnvironment';
+import { gatherEnvironment, gitBranch } from '@mitram/core/agent/gatherEnvironment';
 import { loadProjectInstructions } from '@mitram/core/agent/projectInstructions';
 import { buildUserContent } from '@mitram/core/agent/ContextBuilder';
 import { gatherContext } from '@mitram/core/agent/gatherContext';
@@ -132,7 +132,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly toolNames = new Map<string, string>();
   private lastEditor?: vscode.TextEditor;
   private fileCache?: { at: number; files: string[] };
-  private readonly retriever = new Retriever((message) => this.logger.info(message));
+  private readonly retriever: Retriever;
   private readonly checkpoints = new Map<string, Checkpoint>();
   /** What each finished edit changed, for the diff a card opens. Lost when the window reloads. */
   private readonly changes = new ChangeLog();
@@ -172,7 +172,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly mcp?: McpManager,
     private readonly mcpConfig?: McpConfigStore,
     private readonly trust?: McpTrustStore,
+    indexCacheDir?: string,
   ) {
+    this.retriever = new Retriever((message) => this.logger.info(message), undefined, indexCacheDir);
     this.sessions = new ChatSessions({
       store: this.store,
       chatChanges: this.chatChanges,
@@ -596,6 +598,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // The view is rebuilt each time it is shown again, so everything is sent afresh.
     this.showSession();
     this.postContextInfo();
+    // Not awaited: the view should not wait on a `git` process to finish being set up.
+    void this.postWorkspace();
     this.postModel();
     this.postDisplaySettings();
   }
@@ -741,6 +745,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       hasSelection: !!editor && !editor.selection.isEmpty,
       hasWorkspace: !!vscode.workspace.workspaceFolders?.length,
     });
+  }
+
+  /**
+   * The folder and branch, for any part of the shared UI that names where work is happening.
+   *
+   * Sent here as well as from the window so the UI has one source for it rather than a question
+   * only one host can answer. Deliberately not folded into `postContextInfo`, which fires on
+   * every cursor move: finding the branch costs a `git` process.
+   *
+   * The editor's own title bar already says the folder, so nothing in the sidebar draws this
+   * today — it is sent so that anything which does will work in both hosts.
+   */
+  private async postWorkspace(): Promise<void> {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) {
+      this.post({ type: 'workspace', name: null, branch: null });
+      return;
+    }
+    const branch = await gitBranch(folder.uri.fsPath).catch(() => undefined);
+    this.post({ type: 'workspace', name: folder.name, branch: branch ?? null });
   }
 
   /** Starts a run once the one before it has stopped. */
